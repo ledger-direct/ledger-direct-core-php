@@ -14,7 +14,7 @@ means the same as in a WooCommerce PR.
 | Layer | Where | Runs | Catches | Does not catch |
 |---|---|---|---|---|
 | **Core unit** | `ledger-direct-core-php`, `vendor/bin/phpunit` | every push; PHP 8.2–8.4 and `--prefer-lowest`; merge gate | the contract itself: `PaymentIntent` schema, settlement and tolerance, the five payment states and their derivation order, plain-decimal amounts, the QR payment request, the sync's choice of transactions | anything a platform does with the result |
-| **Core integration** | same repo, `--testsuite integration`, opt-in | by hand after touching an `Oracle` or the Horizon client | the real oracle APIs still answer in the shape the parsers expect; the Stellar testnet spike account still shows its recorded payments and the registry's testnet issuers still exist with Circle's flags | — (not CI-gating: network, rate limits, testnet resets) |
+| **Core integration** | same repo, `--testsuite integration`, opt-in | by hand after touching an `Oracle` or the Horizon client | the real oracle APIs still answer in the shape the parsers expect; the Stellar testnet spike account still shows its recorded payments and the registry's testnet issuers still exist with Circle's flags; the XRPL registry's testnet issuers issue (account with DefaultRipple) | — (not CI-gating: network, rate limits, testnet resets) |
 | **Plugin unit** | each plugin | every push; merge gate | presenters and view models (amounts never rounded, QR request, progress share), configuration validation (accent colour, logo path), the plugin's ports against the **real** core services with stubbed edges (HTTP, repository), wiring such as handler identifiers | templates, the database, HTTP |
 | **Plugin integration** | each plugin against a real shop in CI (dockware, Flashlight, a built Magento, the WordPress test suite with WooCommerce) | every push; merge gate | persistence of the payment record, order states and their transitions, the status endpoint's payload and refusals, the payment page rendering the markup contract, assets loaded where they should be | the ledger, exchange rates, browsers |
 | **Package tests** | `ledger-direct-payment-ui`, `npm test` | every push; `dist/` must be committed | the boundary (no shop system in `src/`), every `data-ld-*` attribute the scripts read is documented, no rounding in the browser, the contract names the harness anchors | that a template actually renders the contract — that is the plugin integration test's job |
@@ -113,7 +113,9 @@ the adapters. The manual cases are RF-01…RF-22 in
   below 186 000) the harness and the try walks withdraw a token whose issuer is missing, with a warning,
   and skip what needs it (PS-04, PS-13, the RLUSD and USDC walks). After that a missing issuer is an
   error, since it may have come back under another address; the registry changes only from the issuer's
-  own documentation.
+  own documentation. An issuer is back only when it issues: a deleted address becomes an account again
+  as soon as anybody sends it the reserve, so the harness and `StablecoinIssuerIntegrationTest` (opt-in)
+  also require DefaultRipple, which only the key holder can set.
 - **The Xaman scan (PW-04) is proven on all four platforms** (Shopware 1.4.0, Magento 1.1.0, PrestaShop
   0.5.0 and WooCommerce 1.3.0, XRP and RLUSD each): one `PaymentUri` in the core, every page scanned once.
   PW-01…PW-03 (browser wallets, network hint, phone layout) are proven on Shopware only.
