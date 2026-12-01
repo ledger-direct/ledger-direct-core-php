@@ -22,6 +22,10 @@ use PHPUnit\Framework\TestCase;
  * 2026-11-17 (tests/Xrpl/fixtures/inspector/). The bare account and the unactivated address are
  * the two states reproduced in the Shopware dev shop that day (Documentation/Mainnet-Testing.md,
  * K3): RLUSD was offered to the bare account and the customer's payment failed with tecPATH_DRY.
+ *
+ * The testnet reset of 2026-11-25 moved the RLUSD issuer, and the inspector asks for the one the
+ * registry names. So the issuer's account is the testnet's answer of 2026-12-01, and the merchant's
+ * RLUSD line names that issuer; the line's balance and limit are the ones recorded on 2026-11-17.
  */
 final class AccountInspectorTest extends TestCase
 {
@@ -34,7 +38,7 @@ final class AccountInspectorTest extends TestCase
     /** A generated address nobody funded (K3, case B). */
     private const UNACTIVATED = 'rNALbYJqWYLawAXAuK6wj8kpWcJn2e6uvv';
 
-    private const RLUSD_ISSUER = 'rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV';
+    private const RLUSD_ISSUER = 'rpcFL7MzZvGYFCihoUx9nrhhgAp4nSDdvG';
 
     private const USDC_ISSUER = 'rHuGNhqTG32mfmAvWA8hUyWRLV3tCSwKQt';
 
