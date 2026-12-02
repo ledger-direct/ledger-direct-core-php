@@ -31,7 +31,7 @@ final class StablecoinRegistry
             'currency' => '524C555344000000000000000000000000000000',
         ],
         'testnet' => [
-            'issuer' => 'rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV',
+            'issuer' => 'rpcFL7MzZvGYFCihoUx9nrhhgAp4nSDdvG',
             'currency' => '524C555344000000000000000000000000000000',
         ],
     ];

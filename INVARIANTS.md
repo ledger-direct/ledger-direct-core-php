@@ -882,7 +882,7 @@ The ledger's wire encoding is **not** the record's shape, and the core owns the 
 
 ## StablecoinRegistry — security-critical
 
-Decision: LD-0027
+Decision: LD-0027, LD-0091
 
 > A wrong issuer address sends customer funds to a dead trustline → real, unrecoverable loss.
 > **Do not hand-transcribe these values from memory.** They were pulled from the Shopware
@@ -897,10 +897,18 @@ Decision: LD-0027
 > `gateway_balances` for each issuer from the same day next to it (each has issued exactly that
 > currency, in circulation). `StablecoinRegistryTest` compares the constants with both. Touch a
 > value only with the source open, and record the source again.
+>
+> **RLUSD on the testnet since 2026-12-01** (LD-0091): the testnet reset of 2026-11-25 deleted the
+> issuer, and Ripple issues testnet RLUSD under a new address. Its documentation still named the
+> old one on that day, so the value is the address its faucet page works with (the documentation
+> links to that page), and the excerpt holds the ledger's evidence next to it: the account's
+> Domain is `https://ripple.com/`, DefaultRipple is set, and it has issued RLUSD
+> (`testnet-RLUSD-account-info.json`, `testnet-RLUSD-gateway-balances.json`). A mainnet value never
+> comes from anything but the issuer's documentation.
 
 ```
 RLUSD  mainnet  issuer rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De  currency 524C555344000000000000000000000000000000
-RLUSD  testnet  issuer rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV  currency 524C555344000000000000000000000000000000
+RLUSD  testnet  issuer rpcFL7MzZvGYFCihoUx9nrhhgAp4nSDdvG  currency 524C555344000000000000000000000000000000
 USDC   mainnet  issuer rGm7WCVp9gb4jZHWTEtGUr4dd74z2XuWhE  currency 5553444300000000000000000000000000000000
 USDC   testnet  issuer rHuGNhqTG32mfmAvWA8hUyWRLV3tCSwKQt  currency 5553444300000000000000000000000000000000
 ```

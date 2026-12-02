@@ -10,8 +10,30 @@
 #   Testnet "Issuer account address : rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV",
 #   samples: RLUSD_CURRENCY_HEX = "524C555344000000000000000000000000000000"
 # The currency codes on both networks are confirmed on the ledger: *-gateway-balances.json.
+#
+# RLUSD testnet after the testnet reset of 2026-11-25, fetched 2026-12-01 with curl (public pages):
+# https://docs.ripple.com/products/stablecoin/developer-resources/rlusd-on-the-xrpl
+#   still names the address from before the reset (the line above, unchanged) and sends the reader
+#   to the faucet: "you can obtain Testnet RLUSD tokens by visiting the RLUSD faucet at
+#   https://tryrlusd.com/"; "The RLUSD Testnet faucet is under maintenance until November 30, 2026."
+# https://tryrlusd.com/
+#   the page's script (/_next/static/chunks/539-c1a18b763b01bcac.js) holds the issuer it works with:
+#   'let a="rpcFL7MzZvGYFCihoUx9nrhhgAp4nSDdvG",s=(0,r.U)("RLUSD")'
+# The testnet, s.altnet.rippletest.net, validated ledger 149242 (testnet-RLUSD-account-info.json,
+# testnet-RLUSD-gateway-balances.json):
+#   rpcFL7MzZvGYFCihoUx9nrhhgAp4nSDdvG: Domain 68747470733A2F2F726970706C652E636F6D2F
+#   ("https://ripple.com/"), DefaultRipple set, obligations 1999999999 in the RLUSD currency hex.
+#   rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV: an account again since ledger 73471, funded with 1 XRP,
+#   Flags 0, no Domain, no obligations: not the issuer.
+# This block stands in for the documentation only until that names a testnet address of its own:
+# then its line is the source, and an address that differs from the one below is a question for
+# the Maintainers, not a value to copy.
+#
+# USDC testnet, same day: Circle's table is unchanged, and the address has no account on the
+# testnet since the reset (actNotFound at ledger 149242). testnet-USDC-gateway-balances.json is the
+# record of 2026-11-17, from before the reset.
 # Format: <asset> <network> <currency hex>.<issuer>
 RLUSD mainnet 524C555344000000000000000000000000000000.rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De
-RLUSD testnet 524C555344000000000000000000000000000000.rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV
+RLUSD testnet 524C555344000000000000000000000000000000.rpcFL7MzZvGYFCihoUx9nrhhgAp4nSDdvG
 USDC mainnet 5553444300000000000000000000000000000000.rGm7WCVp9gb4jZHWTEtGUr4dd74z2XuWhE
 USDC testnet 5553444300000000000000000000000000000000.rHuGNhqTG32mfmAvWA8hUyWRLV3tCSwKQt

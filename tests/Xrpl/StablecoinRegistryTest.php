@@ -45,7 +45,7 @@ final class StablecoinRegistryTest extends TestCase
         self::assertSame([
             'currency' => '524C555344000000000000000000000000000000',
             'value' => '5.00',
-            'issuer' => 'rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV',
+            'issuer' => 'rpcFL7MzZvGYFCihoUx9nrhhgAp4nSDdvG',
         ], $amount);
     }
 
@@ -106,7 +106,8 @@ final class StablecoinRegistryTest extends TestCase
 
     /**
      * The ledger agrees: each issuer has issued exactly that currency on its network
-     * (gateway_balances, recorded on 2026-11-17 from xrplcluster.com and the testnet node).
+     * (gateway_balances, recorded on 2026-11-17 from xrplcluster.com and the testnet node; RLUSD
+     * on the testnet on 2026-12-01, after the reset of 2026-11-25 moved its issuer).
      */
     public function testEveryIssuerHasIssuedItsCurrencyOnTheLedger(): void
     {
@@ -121,6 +122,26 @@ final class StablecoinRegistryTest extends TestCase
             self::assertSame([$currency], array_keys($answer['obligations']), "{$asset} {$network}: one currency, the registry's");
             self::assertGreaterThan(0, (float) $answer['obligations'][$currency], "{$asset} {$network}: in circulation");
         }
+    }
+
+    /**
+     * The testnet RLUSD issuer comes from Ripple's faucet page, not from its documentation (see
+     * the excerpt). What makes it Ripple's account is on the ledger: the Domain it has set, and
+     * DefaultRipple, which only the holder of the key can switch on. An address that anybody
+     * funded after a reset has neither.
+     */
+    public function testTheTestnetRlusdIssuerIsRipplesIssuingAccountOnTheLedger(): void
+    {
+        $account = json_decode(
+            (string) file_get_contents(__DIR__ . '/fixtures/registry/testnet-RLUSD-account-info.json'),
+            true,
+            flags: JSON_THROW_ON_ERROR,
+        )['result'];
+
+        self::assertTrue($account['validated']);
+        self::assertSame($this->registry->getRLUSDAmount('testnet', '0')['issuer'], $account['account_data']['Account']);
+        self::assertSame('https://ripple.com/', hex2bin($account['account_data']['Domain']));
+        self::assertNotSame(0, $account['account_data']['Flags'] & 0x00800000, 'lsfDefaultRipple');
     }
 
     /**

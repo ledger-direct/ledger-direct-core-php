@@ -113,9 +113,11 @@ the adapters. The manual cases are RF-01…RF-22 in
   below 186 000) the harness and the try walks withdraw a token whose issuer is missing, with a warning,
   and skip what needs it (PS-04, PS-13, the RLUSD and USDC walks). After that a missing issuer is an
   error, since it may have come back under another address; the registry changes only from the issuer's
-  own documentation. An issuer is back only when it issues: a deleted address becomes an account again
-  as soon as anybody sends it the reserve, so the harness and `StablecoinIssuerIntegrationTest` (opt-in)
-  also require DefaultRipple, which only the key holder can set.
+  own documentation. For a testnet entry the faucet page that documentation links to may stand in while
+  the documentation is behind a reset, together with the ledger's evidence; RLUSD came back that way on
+  2026-12-01 (LD-0091). An issuer is back only when it issues: a deleted address becomes an account
+  again as soon as anybody sends it the reserve, so the harness and `StablecoinIssuerIntegrationTest`
+  (opt-in) also require DefaultRipple, which only the key holder can set.
 - **The Xaman scan (PW-04) is proven on all four platforms** (Shopware 1.4.0, Magento 1.1.0, PrestaShop
   0.5.0 and WooCommerce 1.3.0, XRP and RLUSD each): one `PaymentUri` in the core, every page scanned once.
   PW-01…PW-03 (browser wallets, network hint, phone layout) are proven on Shopware only.
