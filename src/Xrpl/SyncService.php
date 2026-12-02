@@ -59,6 +59,12 @@ final class SyncService implements LedgerSyncInterface
     }
 
     /**
+     * The stored cursor is the highest stored ledger index. A row says that its ledger was
+     * reached, not that it was read to its end: the pass that stored it may have failed before
+     * the next page, or stopped at the page cap, with the rest of that ledger behind the marker.
+     * So a pass reads the stored cursor's own ledger again; findExistingHashes() keeps the
+     * repeat from duplicating anything.
+     *
      * After a testnet reset the stored cursor, the highest stored ledger index, stays above the
      * live ledger for the whole new epoch: the rows from before the reset are kept, and new rows
      * sit below them. The first sync notices it (lgrIdxsInvalid) and resyncs without a cursor.
@@ -78,7 +84,17 @@ final class SyncService implements LedgerSyncInterface
             $epoch = null;
         }
 
-        $afterLedgerIndex = $epoch !== null ? $epoch['cursor'] : $storedCursor;
+        /*
+         * fetchAccountTransactions() asks for the ledger after the one it is given, so the stored
+         * cursor's own ledger is read again by naming the one before it. The remembered cursor is
+         * different: it only moves once a pass is over and names a ledger that was read to its end.
+         */
+        $afterLedgerIndex = match (true) {
+            $epoch !== null => $epoch['cursor'],
+            $storedCursor !== null => max(0, $storedCursor - 1),
+            default => null,
+        };
+        $sentCursor = $epoch !== null ? $epoch['cursor'] : $storedCursor;
 
         try {
             $highest = $this->syncFrom($address, $network, $afterLedgerIndex);
@@ -109,7 +125,7 @@ final class SyncService implements LedgerSyncInterface
                 [
                     'address' => $address,
                     'network' => $network,
-                    'cursor' => $afterLedgerIndex,
+                    'cursor' => $sentCursor,
                 ],
             );
 
@@ -222,7 +238,8 @@ final class SyncService implements LedgerSyncInterface
         /*
          * Stopped at the page cap with a marker left: the last ledger may be only partly
          * fetched. Report the one before it, so a remembered cursor fetches that ledger again;
-         * findExistingHashes() keeps the repeat from duplicating anything.
+         * findExistingHashes() keeps the repeat from duplicating anything. The stored cursor
+         * needs no such step: syncTransactions() reads its ledger again in any case.
          */
         if ($marker !== null && $highest !== null) {
             return $highest - 1;

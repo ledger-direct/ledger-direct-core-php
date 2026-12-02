@@ -103,6 +103,28 @@ final class XrplClientTest extends TestCase
         self::assertSame(101, $sentBody['params'][0]['ledger_index_min']);
     }
 
+    /**
+     * Oldest first, on every page: the sync's cursor is the highest stored ledger, and that only
+     * says where to continue if everything below it was read before it.
+     */
+    public function testPagesAreAskedForOldestFirst(): void
+    {
+        $client = new FakeHttpClient();
+        $page = static fn (): Response => new Response(200, [], json_encode([
+            'result' => ['status' => 'success', 'transactions' => [], 'marker' => null],
+        ]));
+        $client->queueResponse('s.altnet.rippletest.net', $page());
+        $client->queueResponse('s.altnet.rippletest.net', $page());
+
+        $xrplClient = new XrplClient($client, new HttpFactory(), new HttpFactory());
+        $xrplClient->fetchAccountTransactions('rSomeAddress', 'testnet');
+        $xrplClient->fetchAccountTransactions('rSomeAddress', 'testnet', afterLedgerIndex: 100, marker: 'page-2-marker');
+
+        foreach ($client->sentRequests() as $request) {
+            self::assertTrue(json_decode((string) $request->getBody(), true)['params'][0]['forward']);
+        }
+    }
+
     public function testNonTwoHundredStatusThrows(): void
     {
         $client = new FakeHttpClient();

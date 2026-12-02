@@ -98,7 +98,10 @@ interface XrplTransactionRepositoryInterface
      * this network** — `WHERE destination = ? AND network = ?` — or null
      * when nothing has been synced for that pair yet. SyncService turns it
      * into `ledger_index_min` so a sync doesn't re-paginate the account's
-     * whole history.
+     * whole history. It reads this ledger itself again: a stored row says
+     * that its ledger was reached, not that it was read to its end, so
+     * findExistingHashes() is asked about rows that are already stored on
+     * every sync.
      *
      * Both parameters are load-bearing, and a global `MAX(ledger_index)` is
      * not a valid implementation:

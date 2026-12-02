@@ -95,6 +95,7 @@ the adapters. The manual cases are RF-01…RF-22 in
 | Xahau: the XRPL sync, settlement and tag rules on Xahau's answers; own tables; XAH quote from Coingecko checked against Bitrue; the request names the network for Xaman; a `Remit` never counts | core unit (`Xahau\XahauSyncTest` against recorded testnet answers, `Xahau\XahauWiringTest`, `Price\XahPriceProviderTest`); Xaman scan on the Xahau testnet (2026-11-06); harness `--chain XAHAU` once a plugin carries Xahau |
 | Stellar registry: issuers never typed, confirmed against Horizon; trust line and issuer flags before a quote | core unit against the checked-in Circle excerpt and Horizon answers; opt-in integration against the live testnet |
 | XRPL testnet reset: one failing request per account and reset, later syncs continue from the ledger the resync reached; without a cache as before | core unit (`Xrpl\SyncServiceTest`, `LedgerDirectTest`) |
+| XRPL sync cursor: a pass that fails between two pages, or stops at its page cap, loses nothing of its last ledger; the next pass reads the stored cursor's ledger again | core unit (`Xrpl\SyncServiceTest`) |
 | Testnet reset detection from the cursor's ledger bits | core unit (`Stellar\SyncServiceTest`, cursor from the future); harness detects the reset on its side |
 
 ## Known gaps

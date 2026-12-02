@@ -78,6 +78,7 @@ final class XrplClient
         $params = [
             'account' => $address,
             'limit' => 200,
+            // Oldest first: the sync continues from the highest ledger it stored.
             'forward' => true,
         ];
 
