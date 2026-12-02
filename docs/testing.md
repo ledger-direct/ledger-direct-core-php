@@ -110,8 +110,8 @@ the adapters. The manual cases are RF-01…RF-22 in
   `ld-e2e wallet ensure` has the faucet recreate the **same** address and sets its trust lines again, so
   no secret changes. RLUSD and USDC have to come in by hand from the issuers' faucets: the testnet DEX
   had no seller for USDC on 2026-11-09, and a reset empties it. Until Ripple and Circle create their
-  issuers again, neither token exists at all: for seven days of ledgers after a reset (validated ledger
-  below 186 000) the harness and the try walks withdraw a token whose issuer is missing, with a warning,
+  issuers again, neither token exists at all: for sixty days of ledgers after a reset (validated ledger
+  below 1 600 000) the harness and the try walks withdraw a token whose issuer is missing, with a warning,
   and skip what needs it (PS-04, PS-13, the RLUSD and USDC walks). After that a missing issuer is an
   error, since it may have come back under another address; the registry changes only from the issuer's
   own documentation. For a testnet entry the faucet page that documentation links to may stand in while
