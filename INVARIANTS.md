@@ -956,6 +956,16 @@ Decision: LD-0020, LD-0024
   row pins the cursor above every testnet ledger and the testnet sync then returns nothing
   forever, and a merchant who switches receiving accounts starts the new account at the old one's
   cursor. The CTID does encode a network id, but parsing it back out is far more work than a column.
+- **A sync reads the cursor's own ledger again**: `ledger_index_min` is the cursor, not the ledger
+  after it. Pages are asked for oldest first (`forward`), so everything below the cursor was read
+  before it. But a stored row says that its ledger was reached, not that it was read to its end.
+  A pass stores each page as it arrives, and one that fails before the next page, or stops at its
+  page cap, can leave the rest of its last ledger behind the marker; a cursor that started after
+  that ledger would skip it for good. `findExistingHashes()` keeps the repeat from duplicating
+  anything, so it is asked about stored rows on every sync. The cursor a reset leaves in the cache
+  (see [The testnet is not persistent](#the-testnet-is-not-persistent)) is different: it only
+  moves once a pass is over, names a ledger that was read to its end, and the sync continues
+  after it.
 
 - `destination_tag` values are **unsigned 32-bit integers** — XRPL's DestinationTag field's true
   range is `0`–`4294967295`. Ground truth's MySQL schema uses a *signed* `INT`, capping usable

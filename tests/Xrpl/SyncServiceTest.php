@@ -17,6 +17,7 @@ use Hardcastle\LedgerDirect\Core\Xrpl\SyncService;
 use Hardcastle\LedgerDirect\Core\Xrpl\XrplClient;
 use Hardcastle\LedgerDirect\Core\Xrpl\XrplRpcException;
 use Hardcastle\LedgerDirect\Core\Xrpl\XrplTransaction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class SyncServiceTest extends TestCase
@@ -88,7 +89,83 @@ final class SyncServiceTest extends TestCase
         $service->syncTransactions(self::OWN_ADDRESS, 'testnet');
 
         $sentBody = json_decode((string) $client->lastRequest()?->getBody(), true);
-        self::assertSame(501, $sentBody['params'][0]['ledger_index_min']);
+        self::assertSame(500, $sentBody['params'][0]['ledger_index_min'], 'the stored ledger itself is read again');
+    }
+
+    /**
+     * A stored row says that its ledger was reached, not that it was read to its end: the pass
+     * that stored it may have failed before the next page. Ledger 150 continues on the page that
+     * never came, so the next pass has to read it again instead of starting after it.
+     */
+    #[DataProvider('answersThatFailAPass')]
+    public function testAPassThatFailsBetweenTwoPagesLosesNothingOfItsLastLedger(Response $failure): void
+    {
+        [$client, $repository, $service] = $this->makeService();
+
+        $client->queueResponse('s.altnet.rippletest.net', $this->accountTxResponse([
+            $this->rawTx(hash: 'HASH_LEDGER_100', account: 'rSender', destination: self::OWN_ADDRESS, ledgerIndex: 100),
+            $this->rawTx(hash: 'HASH_LEDGER_150_A', account: 'rSender', destination: self::OWN_ADDRESS, ledgerIndex: 150),
+        ], marker: 'page-2-marker'));
+        $client->queueResponse('s.altnet.rippletest.net', $failure);
+
+        try {
+            $service->syncTransactions(self::OWN_ADDRESS, 'testnet');
+            self::fail('The failed page has to fail the pass.');
+        } catch (XrplRpcException) {
+            // The adapter logs it and syncs again later.
+        }
+
+        $client->queueResponse('s.altnet.rippletest.net', $this->accountTxResponse([
+            $this->rawTx(hash: 'HASH_LEDGER_150_A', account: 'rSender', destination: self::OWN_ADDRESS, ledgerIndex: 150),
+            $this->rawTx(hash: 'HASH_LEDGER_150_B', account: 'rSender', destination: self::OWN_ADDRESS, ledgerIndex: 150),
+        ]));
+        $service->syncTransactions(self::OWN_ADDRESS, 'testnet');
+
+        $params = self::sentParams($client);
+        self::assertCount(3, $params);
+        self::assertArrayNotHasKey('marker', $params[2], 'a marker does not outlive its pass');
+        self::assertSame(150, $params[2]['ledger_index_min'], 'ledger 150 was only partly read');
+
+        $hashes = array_map(static fn (XrplTransaction $t): string => $t->hash, $repository->storedTransactions());
+        sort($hashes);
+        self::assertSame(['HASH_LEDGER_100', 'HASH_LEDGER_150_A', 'HASH_LEDGER_150_B'], $hashes);
+    }
+
+    /**
+     * @return iterable<string, array{Response}>
+     */
+    public static function answersThatFailAPass(): iterable
+    {
+        yield 'an error of the node' => [new Response(200, [], json_encode([
+            'result' => ['status' => 'error', 'error' => 'tooBusy'],
+        ]))];
+        yield 'an answer without a transaction list' => [new Response(200, [], json_encode([
+            'result' => ['status' => 'success'],
+        ]))];
+        yield 'a server error' => [new Response(503, [], 'Service Unavailable')];
+    }
+
+    /**
+     * The page cap ends a pass the same way: the last ledger it stored from may go on behind
+     * the marker. Without a cache there is nothing but the stored rows to continue from.
+     */
+    public function testAPassStoppedAtThePageCapReadsItsLastLedgerAgainWithoutACache(): void
+    {
+        [$client, , $service] = $this->makeService();
+
+        for ($page = 1; $page <= 1000; $page++) {
+            $client->queueResponse('s.altnet.rippletest.net', $this->accountTxResponse([
+                $this->rawTx(hash: "HASH_PAGE_{$page}", account: 'rSender', destination: self::OWN_ADDRESS, ledgerIndex: 100 + intdiv($page, 2)),
+            ], 'MARKER'));
+        }
+        $service->syncTransactions(self::OWN_ADDRESS, 'testnet');
+
+        $client->queueResponse('s.altnet.rippletest.net', $this->accountTxResponse([]));
+        $service->syncTransactions(self::OWN_ADDRESS, 'testnet');
+
+        $params = self::sentParams($client);
+        self::assertCount(1001, $params);
+        self::assertSame(600, $params[1000]['ledger_index_min'], 'ledger 600 was only partly read');
     }
 
     /**
@@ -111,7 +188,7 @@ final class SyncServiceTest extends TestCase
         $service->syncTransactions(self::OWN_ADDRESS, 'testnet');
 
         $sentBody = json_decode((string) $client->lastRequest()?->getBody(), true);
-        self::assertSame(501, $sentBody['params'][0]['ledger_index_min']);
+        self::assertSame(500, $sentBody['params'][0]['ledger_index_min']);
     }
 
     public function testTheCursorIgnoresRowsForAnotherDestinationAccount(): void
@@ -128,7 +205,7 @@ final class SyncServiceTest extends TestCase
         $service->syncTransactions(self::OWN_ADDRESS, 'testnet');
 
         $sentBody = json_decode((string) $client->lastRequest()?->getBody(), true);
-        self::assertSame(501, $sentBody['params'][0]['ledger_index_min']);
+        self::assertSame(500, $sentBody['params'][0]['ledger_index_min']);
     }
 
     /**
@@ -154,7 +231,7 @@ final class SyncServiceTest extends TestCase
         self::assertCount(2, $requests);
 
         $first = json_decode((string) $requests[0]->getBody(), true);
-        self::assertSame(45000001, $first['params'][0]['ledger_index_min']);
+        self::assertSame(45000000, $first['params'][0]['ledger_index_min']);
 
         $retry = json_decode((string) $requests[1]->getBody(), true);
         self::assertArrayNotHasKey('ledger_index_min', $retry['params'][0]);
@@ -162,6 +239,7 @@ final class SyncServiceTest extends TestCase
         $hashes = array_map(static fn (XrplTransaction $t): string => $t->hash, $repository->storedTransactions());
         self::assertContains('HASH_AFTER_RESET', $hashes);
         self::assertSame('warning', $logger->records()[0]['level']);
+        self::assertSame(45000000, $logger->records()[0]['context']['cursor'], 'the warning names the stored cursor');
     }
 
     /**
@@ -190,7 +268,7 @@ final class SyncServiceTest extends TestCase
 
         $params = self::sentParams($client);
         self::assertCount(4, $params, 'one failing request, the resync, then one request per sync');
-        self::assertSame(45000001, $params[0]['ledger_index_min']);
+        self::assertSame(45000000, $params[0]['ledger_index_min']);
         self::assertArrayNotHasKey('ledger_index_min', $params[1]);
         self::assertSame(301, $params[2]['ledger_index_min']);
         self::assertSame(901, $params[3]['ledger_index_min']);
@@ -257,7 +335,7 @@ final class SyncServiceTest extends TestCase
 
         $params = self::sentParams($client);
         self::assertCount(4, $params);
-        self::assertSame(45000001, $params[2]['ledger_index_min']);
+        self::assertSame(45000000, $params[2]['ledger_index_min']);
     }
 
     /**
@@ -279,7 +357,7 @@ final class SyncServiceTest extends TestCase
         $client->queueResponse('s.altnet.rippletest.net', $this->accountTxResponse([]));
         $service->syncTransactions(self::OWN_ADDRESS, 'testnet');
 
-        self::assertSame(8001, self::sentParams($client)[2]['ledger_index_min']);
+        self::assertSame(8000, self::sentParams($client)[2]['ledger_index_min']);
     }
 
     /** Without a reset nothing is written and the stored cursor is used, as before. */
@@ -292,7 +370,7 @@ final class SyncServiceTest extends TestCase
         $client->queueResponse('s.altnet.rippletest.net', $this->accountTxResponse([]));
         $service->syncTransactions(self::OWN_ADDRESS, 'testnet');
 
-        self::assertSame(501, self::sentParams($client)[0]['ledger_index_min']);
+        self::assertSame(500, self::sentParams($client)[0]['ledger_index_min']);
         self::assertSame([], $cache->keys());
     }
 
