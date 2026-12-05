@@ -10,6 +10,7 @@ use Hardcastle\LedgerDirect\Core\Payment\FloatDecimal;
 use Hardcastle\LedgerDirect\Core\Payment\PaymentIntent;
 use Hardcastle\LedgerDirect\Core\Port\XrplTransactionRepositoryInterface;
 use Hardcastle\LedgerDirect\Core\Sync\LedgerSyncInterface;
+use InvalidArgumentException;
 use Psr\Log\LoggerInterface;
 use Psr\SimpleCache\CacheInterface;
 use Throwable;
@@ -334,9 +335,10 @@ final class SyncService implements LedgerSyncInterface
         foreach ($this->deliveredCandidates($intent) as [$candidate, $delivered]) {
             try {
                 $aboveZero = self::isAboveZero($delivered);
-            } catch (MathException $exception) {
-                // A token value that is no number is as unreadable as 'unavailable': skip it,
-                // never abort — a later candidate may well be the real payment.
+            } catch (MathException|InvalidArgumentException $exception) {
+                // A token value that is no number, or a native amount too large for a float, is
+                // as unreadable as 'unavailable': skip it, never abort — a later candidate may
+                // well be the real payment.
                 $this->logger->warning('LedgerDirect: skipping a transaction with an unreadable delivered amount', [
                     'hash' => $candidate->hash,
                     'destination_tag' => $intent->destinationTag,
@@ -428,11 +430,13 @@ final class SyncService implements LedgerSyncInterface
 
             try {
                 $delivered = $candidate->getDeliveredAmount();
-            } catch (UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException|InvalidArgumentException $exception) {
                 /*
-                 * The ledger's own 'unavailable' marker, or a delivered
-                 * amount of an unexpected type. Skip it rather than abort:
-                 * a later candidate may well be the real payment.
+                 * The ledger's own 'unavailable' marker, a delivered amount
+                 * of an unexpected type, or one the decoder refuses (drops
+                 * that are no integer, a token amount without an issuer).
+                 * Skip it rather than abort: a later candidate may well be
+                 * the real payment.
                  */
                 $this->logger->warning('LedgerDirect: skipping a transaction with an unreadable delivered amount', [
                     'hash' => $candidate->hash,

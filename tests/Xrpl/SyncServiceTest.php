@@ -1078,6 +1078,34 @@ final class SyncServiceTest extends TestCase
     }
 
     /**
+     * The other shapes of an unreadable amount: drops the decoder refuses, drops too many for a
+     * float, and a token amount without an issuer. Each one is skipped, and the real payment on
+     * the tag still counts, for the quoted asset and as the wrong-asset fulfillment.
+     */
+    public function testEveryUnreadableShapeIsSkippedNotAReasonToAbort(): void
+    {
+        $unreadable = [
+            'drops in exponent notation' => '1e309',
+            'drops too many for a float' => str_repeat('9', 320),
+            'a token amount without an issuer' => ['currency' => self::RLUSD_CURRENCY, 'value' => '5'],
+        ];
+
+        foreach ($unreadable as $shape => $delivered) {
+            [, $repository, $service, $logger] = $this->makeService();
+            $repository->saveTransactions([
+                $this->xrpPayment('HASH_XRP', ledgerIndex: '800', drops: '2000000'),
+                $this->hydrated(hash: 'HASH_GARBAGE', ledgerIndex: '900', destination: 'rDest', destinationTag: 114729, meta: ['delivered_amount' => $delivered]),
+            ]);
+
+            self::assertSame('HASH_XRP', $service->findFulfillmentFor($this->xrpIntent(2.0))?->hash(), $shape);
+            self::assertSame('HASH_XRP', $service->findFulfillmentFor($this->rlusdIntent('2.00'))?->hash(), $shape);
+
+            $skipped = array_filter($logger->records(), static fn (array $r): bool => str_contains($r['message'], 'unreadable delivered amount'));
+            self::assertCount(2, $skipped, $shape);
+        }
+    }
+
+    /**
      * The deprecated single-candidate lookup keeps its old behaviour until it is removed, zero
      * included: INVARIANTS.md promises adapters on it no change.
      */

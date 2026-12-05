@@ -48,8 +48,9 @@ final class SettlementPolicy
      * arrived. The sync never records one; this keeps a record that carries one from saying
      * otherwise.
      *
-     * A token value that is no number is not known to be zero: it counts as arrived, as it did
-     * before this rule, so such a record stays in front of the merchant instead of expiring.
+     * A value that is no number (a token value that does not parse, a non-finite float) is not
+     * known to be zero: it counts as arrived, as it did before this rule, so such a record stays
+     * in front of the merchant instead of expiring.
      *
      * Public for the same reason as isWrongAsset(): an adapter that shows "payment received"
      * asks this instead of checking `amount_paid` for null itself.
@@ -64,7 +65,7 @@ final class SettlementPolicy
             $value = is_array($intent->amountPaid)
                 ? BigDecimal::of((string) $intent->amountPaid['value'])
                 : FloatDecimal::of($intent->amountPaid);
-        } catch (MathException) {
+        } catch (MathException|InvalidArgumentException) {
             return true;
         }
 

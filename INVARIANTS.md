@@ -112,8 +112,9 @@ the intent:
 - No time filter: the intent has no creation timestamp, and the tag's uniqueness (random counter
   start since 0.4) is the guarantee that everything on it belongs to this order.
 - Unchanged: a candidate that delivered nothing measurable (not a Payment) and an unreadable
-  delivered amount (the ledger's `"unavailable"`, or a value that is no number) are skipped and
-  logged — never a reason to abort.
+  delivered amount (the ledger's `"unavailable"`, drops that are no integer or too many for a
+  float, a token amount without an issuer, a value that is no number) are skipped and logged —
+  never a reason to abort.
 - **A delivered amount of zero is no payment**, on every chain and in every asset: it is skipped
   and logged like a candidate that delivered nothing. It does not count towards the sum, it is never
   the wrong-asset fulfillment, it is not the newest contributing transaction, and it does not keep an

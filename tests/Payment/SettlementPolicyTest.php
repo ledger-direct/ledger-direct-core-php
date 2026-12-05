@@ -299,6 +299,10 @@ final class SettlementPolicyTest extends TestCase
         self::assertTrue($policy->hasArrived($intent));
         self::assertTrue($policy->isWrongAsset($intent));
         self::assertSame('2', $policy->shortfall($intent));
+
+        foreach ([INF, NAN] as $notAnAmount) {
+            self::assertTrue($policy->hasArrived($this->xrpQuote(2.0)->withFulfillment('H', $notAnAmount)), var_export($notAnAmount, true));
+        }
     }
 
     /**

@@ -11,6 +11,8 @@ use Hardcastle\LedgerDirect\Core\Tests\IniPrecision;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
 
 final class FloatDecimalTest extends TestCase
 {
@@ -46,19 +48,20 @@ final class FloatDecimalTest extends TestCase
 
     /**
      * The reading is the shortest decimal that gives the float back — what PHP prints with
-     * `serialize_precision = -1`. Pinned over random amounts and random doubles.
+     * `serialize_precision = -1`. Pinned over random amounts and random doubles, from a seeded
+     * generator of its own, so the shared one is left alone.
      */
     public function testAgreesWithTheShortestRoundTripRepresentation(): void
     {
         $before = ini_get('serialize_precision');
         ini_set('serialize_precision', '-1');
-        mt_srand(42);
+        $random = new Randomizer(new Mt19937(42));
 
         try {
             for ($i = 0; $i < 5000; $i++) {
-                $drops = (float) mt_rand(0, 1_000_000_000) * 1000 + mt_rand(0, 999);
+                $drops = (float) $random->getInt(0, 1_000_000_000) * 1000 + $random->getInt(0, 999);
                 $amount = $drops / 1_000_000;
-                $bits = unpack('d', pack('P', (mt_rand(0, 0x7FFFFFFF) << 32) | mt_rand(0, 0x7FFFFFFF)))[1];
+                $bits = unpack('d', $random->getBytes(8))[1];
 
                 foreach ([$amount, $bits] as $value) {
                     if (!is_finite($value)) {
