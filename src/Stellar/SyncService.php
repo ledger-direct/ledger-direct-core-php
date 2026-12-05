@@ -141,6 +141,17 @@ final class SyncService implements LedgerSyncInterface
                 continue;
             }
 
+            if (!BigDecimal::of($payment->amount)->isPositive()) {
+                // Same rule as on XRPL: a payment of zero is no payment.
+                $this->logger->debug('LedgerDirect: skipping a Stellar payment of zero on this memo', [
+                    'hash' => $payment->hash,
+                    'op_index' => $payment->opIndex,
+                    'memo_id' => $intent->destinationTag,
+                ]);
+
+                continue;
+            }
+
             if (self::isQuotedAsset($intent, $payment)) {
                 $quoted[] = $payment;
             } else {

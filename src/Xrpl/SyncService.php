@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Hardcastle\LedgerDirect\Core\Xrpl;
 
 use Brick\Math\BigDecimal;
+use Hardcastle\LedgerDirect\Core\Payment\FloatDecimal;
 use Hardcastle\LedgerDirect\Core\Payment\PaymentIntent;
 use Hardcastle\LedgerDirect\Core\Port\XrplTransactionRepositoryInterface;
 use Hardcastle\LedgerDirect\Core\Sync\LedgerSyncInterface;
@@ -330,6 +331,17 @@ final class SyncService implements LedgerSyncInterface
         $foreign = [];
 
         foreach ($this->deliveredCandidates($intent) as [$candidate, $delivered]) {
+            if (!self::isAboveZero($delivered)) {
+                // A delivered amount of zero is no payment: it neither makes the order
+                // partial nor wrong_asset, nor does it keep an unpaid order from expiring.
+                $this->logger->debug('LedgerDirect: skipping a transaction that delivered zero on this tag', [
+                    'hash' => $candidate->hash,
+                    'destination_tag' => $intent->destinationTag,
+                ]);
+
+                continue;
+            }
+
             if (self::isQuotedAsset($intent, $delivered)) {
                 $quoted[] = [$candidate, $delivered];
             } else {
@@ -432,6 +444,15 @@ final class SyncService implements LedgerSyncInterface
     }
 
     /**
+     * @param float|array{currency: string, value: string, issuer: string} $delivered
+     */
+    private static function isAboveZero(float|array $delivered): bool
+    {
+        return (is_array($delivered) ? BigDecimal::of((string) $delivered['value']) : FloatDecimal::of($delivered))
+            ->isPositive();
+    }
+
+    /**
      * Whether a delivered amount is in exactly the quoted asset: the same
      * asset class first of all, then — for an issued currency — the quoted
      * currency code and issuer. The same rule SettlementPolicy::isWrongAsset()
@@ -467,7 +488,7 @@ final class SyncService implements LedgerSyncInterface
         $total = BigDecimal::zero();
 
         foreach ($amounts as $amount) {
-            $total = $total->plus(BigDecimal::of(is_array($amount) ? (string) $amount['value'] : (string) $amount));
+            $total = $total->plus(is_array($amount) ? BigDecimal::of((string) $amount['value']) : FloatDecimal::of($amount));
         }
 
         if (is_array($intent->amountRequested)) {

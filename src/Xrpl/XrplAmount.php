@@ -6,6 +6,7 @@ namespace Hardcastle\LedgerDirect\Core\Xrpl;
 
 use Brick\Math\BigDecimal;
 use Brick\Math\Exception\MathException;
+use Hardcastle\LedgerDirect\Core\Payment\FloatDecimal;
 use InvalidArgumentException;
 
 /**
@@ -52,7 +53,8 @@ final class XrplAmount
     public static function xrpToDrops(float|string $xrp): string
     {
         try {
-            $drops = BigDecimal::of((string) $xrp)->withPointMovedRight(self::XRP_DECIMALS)->toBigInteger();
+            $decimal = is_float($xrp) ? FloatDecimal::of($xrp) : BigDecimal::of($xrp);
+            $drops = $decimal->withPointMovedRight(self::XRP_DECIMALS)->toBigInteger();
         } catch (MathException $exception) {
             throw new InvalidArgumentException(
                 "'{$xrp}' is not an XRP amount representable in drops.",

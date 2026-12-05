@@ -52,7 +52,7 @@ Field names are literal and identical across all plugins:
 | `expiry` | |
 | `hash` | See [Tables](#tables) — unique per transaction. |
 | `ctid` | XRPL Compact Transaction ID — unlike `hash`, self-describing (encodes ledger index, transaction index, network id), so it disambiguates across networks. Set alongside `hash` once the payment is fulfilled; used to verify the transaction actually went through. **XRPL-specific, not a general blockchain concept** — optional/nullable so a future non-`XRPL` `chain` can fulfill without it. |
-| `amount_paid` / `delivered_amount` | A float or a full `IssuedCurrencyAmount` — **whichever the ledger delivered**, not bound to the shape of `amount_requested`: a token sent for an XRP order (or XRP for a token order) is recorded as it arrived, so the page can name it (since 0.8.1; before, such a payment was never recorded). **Decoded**, not the raw ledger encoding: see [Amount encoding](#amount-encoding-on-xrpl). |
+| `amount_paid` / `delivered_amount` | A float or a full `IssuedCurrencyAmount` — **whichever the ledger delivered**, not bound to the shape of `amount_requested`: a token sent for an XRP order (or XRP for a token order) is recorded as it arrived, so the page can name it (since 0.8.1; before, such a payment was never recorded). **Decoded**, not the raw ledger encoding: see [Amount encoding](#amount-encoding-on-xrpl). Null until something above zero arrived: the sync never records a zero (see [Settlement](#settlement)). |
 
 ## Conversion & rounding
 
@@ -60,10 +60,18 @@ Field names are literal and identical across all plugins:
 - **USD-peg fast path:** `exchange_rate = 1.0` when `quote === 'USD'` and the asset is RLUSD or
   USDC (no oracle call). **XRP never** takes the fast path — it always goes through the oracle set.
 - Rounding: stablecoins → 2 decimal places, XRP → 5 decimal places.
+- **A float is read as the shortest decimal that gives back the same float** — the native amounts
+  in the record, the order total and the exchange rate alike (`Core\Payment\FloatDecimal`). Never
+  with a cast: `(string)` writes as many significant digits as php.ini's `precision` allows (14 by
+  default, so 123456789.123455 becomes 123456789.12346; at 17, 149.024128 becomes
+  149.02412799999999), and `%g` writes the locale's decimal separator. A quote, a sum and a verdict
+  must not change with the server's configuration. Nothing is rounded to a chain's resolution in
+  the process: a float that is no amount in drops or stroops stays what it is, and
+  `XrplAmount::xrpToDrops()` and `StellarAmount::toWire()` refuse it under every setting.
 
 ## Settlement
 
-Decision: LD-0021, LD-0025, LD-0026, LD-0038
+Decision: LD-0021, LD-0025, LD-0026, LD-0038, LD-0093
 
 Whether a delivered amount pays for a quote is a core decision (`Core\Payment\SettlementPolicy`),
 not a per-plugin one: every platform must call an order paid under exactly the same conditions.
@@ -86,6 +94,12 @@ the intent:
   the sum. It becomes the fulfillment — alone, newest first — only when **nothing** in the quoted
   asset has arrived, so the platform can show `wrong_asset` with the delivered amount. As soon as
   one payment in the quoted asset exists, only those count and the foreign ones are logged.
+- **Newest** is the network's own order: on XRPL the higher ledger index, on Stellar the higher
+  operation id. Where the network's order ties — two transactions in one XRPL ledger — the one the
+  platform recorded later counts as newer: the port breaks the tie by its primary key, descending
+  (`XrplTransactionRepositoryContractTestCase`). The sync reads forward and records in ledger
+  order, so that is normally the ledger's own order as well. A tie only ever decides which foreign
+  amount `amount_paid` shows; the state and the shortfall are the same either way.
 - **A candidate from another network never counts** — not towards the sum, not as a wrong-asset
   fulfillment, not in the deprecated single-candidate lookup. The same key pair is an account on
   testnet and mainnet, the tag and memo counters are per account, and a refreshed quote keeps account
@@ -99,6 +113,13 @@ the intent:
   start since 0.4) is the guarantee that everything on it belongs to this order.
 - Unchanged: a candidate that delivered nothing measurable (not a Payment) and an unreadable
   delivered amount (the ledger's `"unavailable"`) are skipped and logged — never a reason to abort.
+- **A delivered amount of zero is no payment**, on every chain and in every asset: it is skipped
+  and logged like a candidate that delivered nothing. It does not count towards the sum, it is never
+  the wrong-asset fulfillment, it is not the newest contributing transaction, and it does not keep an
+  unpaid order from expiring. `SettlementPolicy::hasArrived()` states the same rule for a stored
+  intent: a record that carries a zero counts as nothing arrived. The refund overview
+  (`ReceivedPayments`) leaves it out as well. The deprecated `findTransactionFor()` is the
+  exception and keeps its old behaviour, zero included.
   A class mismatch is **not** skipped any more (0.8.1): until then a customer who sent RLUSD for an
   XRP order saw "waiting" forever while the money sat on the tag, because the candidate was thrown
   away before `SettlementPolicy` could call it the wrong asset.
@@ -106,7 +127,7 @@ the intent:
   other class still skipped — is **deprecated since 0.6.0** and keeps its old behaviour until it is
   removed in 1.0. An adapter on it never adds partial payments up.
 
-- A `PaymentIntent` without `amount_paid` is never settled.
+- A `PaymentIntent` on which nothing arrived — no `amount_paid`, or a zero — is never settled.
 - **Native asset** (e.g. XRP): settled when `amount_paid >= amount_requested × (1 − tolerance)`. The
   default tolerance is **0.15 %** (`0.0015`) — the quote is a float rounded to five places and wallets
   may shave rounding on their side. A platform may pass a different tolerance (`0 ≤ t < 1`) from its
@@ -120,8 +141,9 @@ the intent:
   settled) — the number a payment page shows as "X of Y received".
 - `SettlementPolicy::creditedValue()` reports how much of the request has been credited, as a
   decimal string. A payment in the wrong asset credits `"0"`, however large it was: the delivered
-  value must never be shown as progress towards an order it cannot settle. Together with
-  `shortfall()` it always adds up to exactly the requested amount.
+  value must never be shown as progress towards an order it cannot settle. Until the order is
+  settled, it adds up with `shortfall()` to exactly the requested amount; once settled,
+  `shortfall()` is null and an overpayment is credited in full.
 - `SettlementPolicy::isWrongAsset()` answers *why* nothing was credited — the customer paid, their
   wallet reported success, and it was a different asset. **Adapters must not re-derive this**, by
   comparing issuer and currency themselves or by inferring it from `shortfall()`; that is how one
@@ -141,7 +163,7 @@ Exactly five states, each of which a payment page must be able to show:
 
 | State | Meaning | Extra fields |
 |---|---|---|
-| `waiting` | Nothing arrived, quote still valid | `seconds_left` |
+| `waiting` | Nothing arrived (no `amount_paid`, or a zero), quote still valid | `seconds_left` |
 | `partial` | Arrived in the quoted asset, does not settle — `amount_paid` is the **sum** of every payment in the quoted asset on this tag | `amount_paid`, `shortfall` |
 | `wrong_asset` | Arrived, but another asset: the other asset class (a token for an XRP request or XRP for a token request), another currency code, or another issuer | `amount_paid`, `shortfall` |
 | `settled` | Paid — the only terminal state | `amount_paid` |
@@ -150,8 +172,8 @@ Exactly five states, each of which a payment page must be able to show:
 **Derivation order is part of the contract:**
 
 1. `SettlementPolicy::isSettled()` → `settled`
-2. no `amount_paid` **and** `now >= expiry` → `expired`
-3. no `amount_paid` → `waiting`
+2. nothing arrived (`SettlementPolicy::hasArrived()` is false) **and** `now >= expiry` → `expired`
+3. nothing arrived → `waiting`
 4. `SettlementPolicy::isWrongAsset()` → `wrong_asset`
 5. otherwise → `partial`
 
@@ -169,7 +191,7 @@ never `0` in `waiting`; a quote without an `expiry` never expires and has no cou
 | `state` | One of the five values above. |
 | `base_asset` | As in the intent. |
 | `amount_requested` | As in the intent, same shape rule. |
-| `amount_paid` | What actually arrived, as in the intent — **decoded**, undiminished, and in `wrong_asset` the *delivered* asset, so the page can name the wrong token. Null while nothing arrived. |
+| `amount_paid` | What actually arrived, as in the intent — **decoded**, undiminished, and in `wrong_asset` the *delivered* asset, so the page can name the wrong token. Null while nothing arrived, also when the record carries a zero. |
 | `shortfall` | What is still due, **in the shape of `amount_requested`**: a float for a native asset, an `IssuedCurrencyAmount` carrying the *quoted* currency and issuer for everything else. Null unless `partial` or `wrong_asset`. In `wrong_asset` it is the whole request: nothing was credited. |
 | `seconds_left` | Only in `waiting`, else null. |
 

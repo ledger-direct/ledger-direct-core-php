@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace Hardcastle\LedgerDirect\Core\Tests\Payment;
 
 use Hardcastle\LedgerDirect\Core\Payment\PaymentIntent;
+use Hardcastle\LedgerDirect\Core\Tests\IniPrecision;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class PaymentIntentTest extends TestCase
 {
+    use IniPrecision;
+
     public function testFromArrayToArrayRoundTripForXrp(): void
     {
         $data = [
@@ -246,6 +250,23 @@ final class PaymentIntentTest extends TestCase
         self::assertSame('0xabc123', $fulfilled->hash);
         self::assertNull($fulfilled->ctid);
         self::assertSame(181.81818, $fulfilled->amountPaid);
+    }
+
+    /**
+     * The number a payment page shows and a wallet is asked for. A cast printed
+     * 149.02412799999999 at precision 17 and 123456789.12346 at the default 14.
+     */
+    #[DataProvider('precisions')]
+    public function testTheRequestedAmountReadsTheSameUnderEveryPrecision(string $precision): void
+    {
+        $data = $this->xrpQuoteData();
+
+        foreach (['149.024128' => 149.024128, '123456789.123455' => 123456789.123455, '0.83211' => 0.83211] as $expected => $amount) {
+            $intent = PaymentIntent::fromArray(['amount_requested' => $amount] + $data)->withFulfillment('H', $amount);
+
+            self::assertSame((string) $expected, self::atPrecision($precision, static fn (): string => $intent->amountRequestedValue()));
+            self::assertSame((string) $expected, self::atPrecision($precision, static fn (): ?string => $intent->amountPaidValue()));
+        }
     }
 
     /**

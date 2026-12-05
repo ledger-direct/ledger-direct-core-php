@@ -276,6 +276,42 @@ final class SyncServiceTest extends TestCase
     }
 
     /**
+     * Same rule as on XRPL: a payment of zero is no payment, in the quoted asset or another one.
+     */
+    public function testAPaymentOfZeroIsNoPayment(): void
+    {
+        $zeros = [
+            'XLM zero on an XLM quote' => [$this->xlmIntent(20.0, memoId: 31337), $this->storedPayment('HASH_ZERO', ledger: 4900, memoId: 31337, assetCode: 'XLM', assetIssuer: null, amount: '0.0000000')],
+            'issued zero on an XLM quote' => [$this->xlmIntent(20.0, memoId: 31337), $this->storedPayment('HASH_ZERO', ledger: 4900, memoId: 31337, assetCode: 'TESTUSD', assetIssuer: StellarFixtures::PAYER, amount: '0.0000000')],
+            'quoted issued zero' => [$this->issuedIntent('TESTUSD', StellarFixtures::PAYER, '8', memoId: 31337), $this->storedPayment('HASH_ZERO', ledger: 4900, memoId: 31337, assetCode: 'TESTUSD', assetIssuer: StellarFixtures::PAYER, amount: '0')],
+        ];
+
+        foreach ($zeros as $case => [$intent, $zero]) {
+            [, $repository, $service] = $this->makeService();
+            $repository->savePayments([$zero]);
+
+            self::assertNull($service->findFulfillmentFor($intent), $case);
+        }
+    }
+
+    public function testAZeroNextToPaymentsDoesNotContributeOrHideThem(): void
+    {
+        [, $repository, $service] = $this->makeService();
+        $repository->savePayments([
+            $this->storedPayment('HASH_XLM_5', ledger: 4800, memoId: 31337, assetCode: 'XLM', assetIssuer: null, amount: '5.0000000'),
+            $this->storedPayment('HASH_XLM_ZERO', ledger: 4900, memoId: 31337, assetCode: 'XLM', assetIssuer: null, amount: '0.0000000'),
+        ]);
+
+        $quoted = $service->findFulfillmentFor($this->xlmIntent(20.0, memoId: 31337));
+        self::assertSame('HASH_XLM_5', $quoted?->hash());
+        self::assertSame(1, $quoted?->count());
+
+        // On an issued quote both are foreign; the zero is not the newest foreign payment.
+        $foreign = $service->findFulfillmentFor($this->issuedIntent('TESTUSD', StellarFixtures::PAYER, '8', memoId: 31337));
+        self::assertSame('HASH_XLM_5', $foreign?->hash());
+    }
+
+    /**
      * @return array{0: FakeHttpClient, 1: InMemoryStellarPaymentRepository, 2: SyncService, 3: RecordingLogger}
      */
     private function makeService(): array

@@ -7,10 +7,14 @@ namespace Hardcastle\LedgerDirect\Core\Tests\Xrpl;
 use Hardcastle\LedgerDirect\Core\Xrpl\StablecoinRegistry;
 use Hardcastle\LedgerDirect\Core\Xrpl\XrplAmount;
 use InvalidArgumentException;
+use Hardcastle\LedgerDirect\Core\Tests\IniPrecision;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class XrplAmountTest extends TestCase
 {
+    use IniPrecision;
+
     public function testConvertsDropsToXrp(): void
     {
         self::assertSame(15.06378, XrplAmount::dropsToXrp('15063780'));
@@ -94,5 +98,29 @@ final class XrplAmountTest extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
         XrplAmount::decode(['currency' => 'USD', 'value' => '12.34']);
+    }
+
+    /**
+     * What a wallet is asked for must not depend on php.ini: a cast at precision 17 made an
+     * ordinary 149.024128 look finer than a drop and refused it, and at the default 14 asked for
+     * 123456789123460 drops instead of 123456789123455.
+     */
+    #[DataProvider('precisions')]
+    public function testConvertsAFloatToDropsUnderEveryPrecision(string $precision): void
+    {
+        self::assertSame('149024128', self::atPrecision($precision, static fn (): string => XrplAmount::xrpToDrops(149.024128)));
+        self::assertSame('123456789123455', self::atPrecision($precision, static fn (): string => XrplAmount::xrpToDrops(123456789.123455)));
+    }
+
+    /**
+     * 0.1 + 0.2 is no amount in drops. The default precision used to hide that and ask for
+     * 300000; now it is refused under every setting, as the method promises.
+     */
+    #[DataProvider('precisions')]
+    public function testRefusesAFloatThatIsNoAmountInDropsUnderEveryPrecision(string $precision): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        self::atPrecision($precision, static fn (): string => XrplAmount::xrpToDrops(0.1 + 0.2));
     }
 }

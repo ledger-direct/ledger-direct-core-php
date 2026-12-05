@@ -7,11 +7,15 @@ namespace Hardcastle\LedgerDirect\Core\Tests\Payment;
 use Brick\Math\BigDecimal;
 use Hardcastle\LedgerDirect\Core\Payment\PaymentIntent;
 use Hardcastle\LedgerDirect\Core\Payment\SettlementPolicy;
+use Hardcastle\LedgerDirect\Core\Tests\IniPrecision;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class SettlementPolicyTest extends TestCase
 {
+    use IniPrecision;
+
     private const USDC = [
         'currency' => '5553444300000000000000000000000000000000',
         'issuer' => 'rHuGNhqTG32mfmAvWA8hUyWRLV3tCSwKQt',
@@ -195,10 +199,11 @@ final class SettlementPolicyTest extends TestCase
     }
 
     /**
-     * The two numbers a payment page prints side by side have to agree: whatever is credited plus
-     * whatever is outstanding is exactly what was asked for. Nothing may fall between them.
+     * The two numbers a payment page prints side by side have to agree: until the order is
+     * settled, whatever is credited plus whatever is outstanding is exactly what was asked for.
+     * Nothing may fall between them.
      */
-    public function testCreditedAndOutstandingAlwaysAddUpToTheRequest(): void
+    public function testCreditedAndOutstandingAddUpToTheRequestUntilSettled(): void
     {
         $policy = new SettlementPolicy();
         $wrongIssuer = ['currency' => self::USDC['currency'], 'issuer' => 'rSomebodyElse', 'value' => '12'];
@@ -222,6 +227,88 @@ final class SettlementPolicyTest extends TestCase
                         ->plus(BigDecimal::of((string) $policy->shortfall($intent)))
                 ),
             );
+        }
+    }
+
+    /**
+     * Once settled there is no shortfall, and an overpayment is credited in full: the two numbers
+     * add up to the request only until the order is settled.
+     */
+    public function testASettledOrderHasNoShortfallAndCreditsAnOverpaymentInFull(): void
+    {
+        $policy = new SettlementPolicy();
+        $overpaid = $this->usdcQuote('1000')->withFulfillment('H', self::USDC + ['value' => '1100']);
+
+        self::assertTrue($policy->isSettled($overpaid));
+        self::assertNull($policy->shortfall($overpaid));
+        self::assertSame('1100', $policy->creditedValue($overpaid));
+    }
+
+    /**
+     * Settlement vector A-019: one drop short at tolerance 0. A cast at the default precision read
+     * both amounts as 123456789.12346 and called the order settled.
+     */
+    #[DataProvider('precisions')]
+    public function testOneDropShortOfALargeAmountIsNotSettledUnderAnyPrecision(string $precision): void
+    {
+        $intent = $this->xrpQuote(123456789.123456)->withFulfillment('H', 123456789.123455);
+        $policy = new SettlementPolicy('0');
+
+        self::assertFalse(self::atPrecision($precision, static fn (): bool => $policy->isSettled($intent)));
+        self::assertSame('0.000001', self::atPrecision($precision, static fn (): ?string => $policy->shortfall($intent)));
+    }
+
+    /**
+     * Settlement vector A-021: exactly on the tolerance threshold, 149.248 × (1 − 0.0015) =
+     * 149.024128. A cast at precision 17 read the payment as 149.02412799999999 and refused it.
+     */
+    #[DataProvider('precisions')]
+    public function testAPaymentExactlyOnTheThresholdSettlesUnderAnyPrecision(string $precision): void
+    {
+        $intent = $this->xrpQuote(149.248)->withFulfillment('H', 149.024128);
+
+        self::assertTrue(self::atPrecision($precision, static fn (): bool => (new SettlementPolicy())->isSettled($intent)));
+    }
+
+    public function testSomethingHasArrivedOnlyAboveZero(): void
+    {
+        $policy = new SettlementPolicy();
+
+        self::assertFalse($policy->hasArrived($this->xrpQuote(2.0)));
+        self::assertTrue($policy->hasArrived($this->xrpQuote(2.0)->withFulfillment('H', 0.000001)));
+        self::assertTrue($policy->hasArrived($this->usdcQuote('2')->withFulfillment('H', self::USDC + ['value' => '0.01'])));
+
+        foreach ([0.0, -0.0] as $zero) {
+            self::assertFalse($policy->hasArrived($this->xrpQuote(2.0)->withFulfillment('H', $zero)), var_export($zero, true));
+        }
+
+        foreach (['0', '0.00', '0e3'] as $zero) {
+            self::assertFalse($policy->hasArrived($this->usdcQuote('2')->withFulfillment('H', self::USDC + ['value' => $zero])), $zero);
+        }
+    }
+
+    /**
+     * Settlement vector A-020 and its cases: a recorded zero is no payment. It settles nothing,
+     * credits nothing, and is not a payment in the wrong asset either, whatever asset it names.
+     */
+    public function testARecordedZeroIsNoPaymentInAnyAsset(): void
+    {
+        $policy = new SettlementPolicy();
+        $wrongIssuer = ['currency' => self::USDC['currency'], 'issuer' => 'rSomebodyElse', 'value' => '0'];
+
+        $zeros = [
+            'native zero on a native quote' => $this->xrpQuote(2.0)->withFulfillment('H', 0.0),
+            'quoted token zero' => $this->usdcQuote('2')->withFulfillment('H', self::USDC + ['value' => '0.00']),
+            'token zero from another issuer' => $this->usdcQuote('2')->withFulfillment('H', $wrongIssuer),
+            'native zero on a token quote' => $this->usdcQuote('2')->withFulfillment('H', 0.0),
+            'token zero on a native quote' => $this->xrpQuote(2.0)->withFulfillment('H', self::USDC + ['value' => '0']),
+        ];
+
+        foreach ($zeros as $case => $intent) {
+            self::assertFalse($policy->isSettled($intent), $case);
+            self::assertFalse($policy->isWrongAsset($intent), $case);
+            self::assertSame('0', $policy->creditedValue($intent), $case);
+            self::assertSame('2', $policy->shortfall($intent), $case);
         }
     }
 

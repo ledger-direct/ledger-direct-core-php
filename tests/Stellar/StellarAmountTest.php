@@ -7,10 +7,14 @@ namespace Hardcastle\LedgerDirect\Core\Tests\Stellar;
 use Hardcastle\LedgerDirect\Core\Stellar\StellarAmount;
 use Hardcastle\LedgerDirect\Core\Stellar\StellarPayment;
 use InvalidArgumentException;
+use Hardcastle\LedgerDirect\Core\Tests\IniPrecision;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class StellarAmountTest extends TestCase
 {
+    use IniPrecision;
+
     public function testDecodesNativeToAFloatAndIssuedToThePlainEnvelope(): void
     {
         self::assertSame(1.5, StellarAmount::decode($this->payment('1.5000000')));
@@ -48,5 +52,20 @@ final class StellarAmountTest extends TestCase
             createdAt: 1790169372,
             raw: [],
         );
+    }
+
+    #[DataProvider('precisions')]
+    public function testWritesAFloatToTheWireUnderEveryPrecision(string $precision): void
+    {
+        self::assertSame('149.024128', self::atPrecision($precision, static fn (): string => StellarAmount::toWire(149.024128)));
+        self::assertSame('12345678.1234567', self::atPrecision($precision, static fn (): string => StellarAmount::toWire(12345678.1234567)));
+    }
+
+    #[DataProvider('precisions')]
+    public function testRefusesAFloatThatIsNoAmountInStroopsUnderEveryPrecision(string $precision): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        self::atPrecision($precision, static fn (): string => StellarAmount::toWire(0.1 + 0.2));
     }
 }
