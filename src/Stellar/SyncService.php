@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Hardcastle\LedgerDirect\Core\Stellar;
 
 use Brick\Math\BigDecimal;
+use Brick\Math\Exception\MathException;
 use Brick\Math\BigInteger;
 use Hardcastle\LedgerDirect\Core\Payment\PaymentIntent;
 use Hardcastle\LedgerDirect\Core\Port\StellarPaymentRepositoryInterface;
@@ -136,6 +137,30 @@ final class SyncService implements LedgerSyncInterface
                     'memo_id' => $intent->destinationTag,
                     'payment_network' => $payment->network,
                     'intent_network' => $intent->network,
+                ]);
+
+                continue;
+            }
+
+            try {
+                $aboveZero = BigDecimal::of($payment->amount)->isPositive();
+            } catch (MathException $exception) {
+                $this->logger->warning('LedgerDirect: skipping a Stellar payment with an unreadable amount on this memo', [
+                    'hash' => $payment->hash,
+                    'op_index' => $payment->opIndex,
+                    'memo_id' => $intent->destinationTag,
+                    'exception' => $exception->getMessage(),
+                ]);
+
+                continue;
+            }
+
+            if (!$aboveZero) {
+                // Same rule as on XRPL: a payment of zero is no payment.
+                $this->logger->debug('LedgerDirect: skipping a Stellar payment of zero on this memo', [
+                    'hash' => $payment->hash,
+                    'op_index' => $payment->opIndex,
+                    'memo_id' => $intent->destinationTag,
                 ]);
 
                 continue;

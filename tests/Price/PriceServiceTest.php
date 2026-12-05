@@ -14,10 +14,14 @@ use Hardcastle\LedgerDirect\Core\Testing\FrozenClock;
 use Hardcastle\LedgerDirect\Core\Testing\InMemoryCache;
 use Hardcastle\LedgerDirect\Core\Testing\RecordingLogger;
 use InvalidArgumentException;
+use Hardcastle\LedgerDirect\Core\Tests\IniPrecision;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class PriceServiceTest extends TestCase
 {
+    use IniPrecision;
+
     public function testXrpQuoteIsRoundedToFiveDecimalPlaces(): void
     {
         $client = new FakeHttpClient();
@@ -459,5 +463,21 @@ final class PriceServiceTest extends TestCase
         self::assertCount(1, $client->sentRequests());
         self::assertEqualsWithDelta(0.919, $quote->exchangeRate, 0.0001);
         self::assertSame(3000, $cache->ttlFor(self::RLUSD_EUR_KEY));
+    }
+
+    /**
+     * 19.99 EUR at 2 EUR per RLUSD is exactly 9.995, which rounds half-up to 10.00. A cast at
+     * precision 17 read the total as 19.989999999999998 and quoted 9.99.
+     */
+    #[DataProvider('precisions')]
+    public function testTheQuoteDoesNotDependOnThePrecisionSetting(string $precision): void
+    {
+        $client = new FakeHttpClient();
+        $client->queueResponse('api.coingecko.com', new Response(200, [], '{"ripple-usd":{"eur":2}}'));
+        $service = new PriceService($client, new HttpFactory(), new RecordingLogger());
+
+        $quote = self::atPrecision($precision, static fn () => $service->quoteAmount(19.99, 'EUR', 'RLUSD', 'mainnet'));
+
+        self::assertSame('10.00', $quote->amount);
     }
 }

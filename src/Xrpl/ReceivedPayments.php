@@ -60,7 +60,8 @@ final class ReceivedPayments
             }
 
             $delivered = $this->delivered($transaction);
-            if ($delivered === null) {
+            // A zero is no payment (INVARIANTS.md, "Settlement"): nothing to list, nothing to return.
+            if ($delivered === null || BigDecimal::of($delivered->value)->isZero()) {
                 continue;
             }
 

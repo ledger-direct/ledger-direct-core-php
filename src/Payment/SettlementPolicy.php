@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Hardcastle\LedgerDirect\Core\Payment;
 
 use Brick\Math\BigDecimal;
+use Brick\Math\Exception\MathException;
 use InvalidArgumentException;
 
 /**
@@ -42,11 +43,41 @@ final class SettlementPolicy
     }
 
     /**
+     * Whether anything counts as arrived: a delivered amount above zero, in whatever asset. A
+     * recorded zero is no payment — the order goes on waiting and may expire, as if nothing had
+     * arrived. The sync never records one; this keeps a record that carries one from saying
+     * otherwise.
+     *
+     * A value that is no number (a token value that does not parse, a non-finite float) is not
+     * known to be zero, so this rule does not turn it into "nothing arrived": it counts as
+     * arrived, and the record reads as it did before.
+     *
+     * Public for the same reason as isWrongAsset(): an adapter that shows "payment received"
+     * asks this instead of checking `amount_paid` for null itself.
+     */
+    public function hasArrived(PaymentIntent $intent): bool
+    {
+        if ($intent->amountPaid === null) {
+            return false;
+        }
+
+        try {
+            $value = is_array($intent->amountPaid)
+                ? BigDecimal::of((string) $intent->amountPaid['value'])
+                : FloatDecimal::of($intent->amountPaid);
+        } catch (MathException|InvalidArgumentException) {
+            return true;
+        }
+
+        return $value->isPositive();
+    }
+
+    /**
      * Whether the intent's delivered amount settles its requested amount.
      */
     public function isSettled(PaymentIntent $intent): bool
     {
-        if ($intent->amountPaid === null) {
+        if (!$this->hasArrived($intent)) {
             return false;
         }
 
@@ -61,10 +92,10 @@ final class SettlementPolicy
             return false;
         }
 
-        $requested = BigDecimal::of((string) $intent->amountRequested);
+        $requested = FloatDecimal::of($intent->amountRequested);
         $acceptable = $requested->minus($requested->multipliedBy($this->nativeAssetTolerance));
 
-        return BigDecimal::of((string) $intent->amountPaid)->isGreaterThanOrEqualTo($acceptable);
+        return FloatDecimal::of($intent->amountPaid)->isGreaterThanOrEqualTo($acceptable);
     }
 
     /**
@@ -83,7 +114,7 @@ final class SettlementPolicy
      */
     public function isWrongAsset(PaymentIntent $intent): bool
     {
-        if ($intent->amountPaid === null) {
+        if (!$this->hasArrived($intent)) {
             return false;
         }
 
@@ -136,7 +167,7 @@ final class SettlementPolicy
      */
     private function countablePaidValue(PaymentIntent $intent): BigDecimal
     {
-        if ($intent->amountPaid === null) {
+        if (!$this->hasArrived($intent)) {
             return BigDecimal::zero();
         }
 

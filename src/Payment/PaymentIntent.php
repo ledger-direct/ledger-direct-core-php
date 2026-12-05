@@ -159,7 +159,7 @@ final readonly class PaymentIntent
             return (string) $amount['value'];
         }
 
-        return self::plainDecimal(BigDecimal::of((string) $amount));
+        return self::plainDecimal(FloatDecimal::of($amount));
     }
 
     /**

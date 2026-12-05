@@ -6,12 +6,15 @@ namespace Hardcastle\LedgerDirect\Core\Tests\Refund;
 
 use Hardcastle\LedgerDirect\Core\Payment\PaymentIntent;
 use Hardcastle\LedgerDirect\Core\Refund\RefundAmount;
+use Hardcastle\LedgerDirect\Core\Tests\IniPrecision;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class RefundAmountTest extends TestCase
 {
+    use IniPrecision;
+
     private const RLUSD = '524C555344000000000000000000000000000000';
     private const ISSUER = 'rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV';
 
@@ -91,6 +94,19 @@ final class RefundAmountTest extends TestCase
         self::assertFalse(RefundAmount::orderValueMatchesQuote($intent, 'eighty'));
     }
 
+    /**
+     * 1.02 EUR at 0.8 EUR per RLUSD is exactly 1.275, which the quote rounds half-up to 1.28. A
+     * cast at precision 17 read the rate as 0.80000000000000004 and gave 1.27, so the refund
+     * guard took an unchanged order for a changed one.
+     */
+    #[DataProvider('precisions')]
+    public function testTheOrderValueIsRecognisedUnderEveryPrecision(string $precision): void
+    {
+        $intent = self::intent('rlusd-payment', 'RLUSD', 0.8, ['currency' => self::RLUSD, 'value' => '1.28', 'issuer' => self::ISSUER]);
+
+        self::assertTrue(self::atPrecision($precision, static fn (): bool => RefundAmount::orderValueMatchesQuote($intent, '1.02')));
+    }
+
     public function testTheOrderValueOfANativeQuoteIsRecognised(): void
     {
         // 100.00 at 2.2 per XRP, rounded half-up to five places: 45.45455.
@@ -111,6 +127,8 @@ final class RefundAmountTest extends TestCase
     public function testWithoutAUsableRateOrAKnownAssetNothingMatches(): void
     {
         self::assertFalse(RefundAmount::orderValueMatchesQuote(self::intent('xrp-payment', 'XRP', 0.0, 45.45455), '100.00'));
+        self::assertFalse(RefundAmount::orderValueMatchesQuote(self::intent('xrp-payment', 'XRP', INF, 45.45455), '100.00'));
+        self::assertFalse(RefundAmount::orderValueMatchesQuote(self::intent('xrp-payment', 'XRP', NAN, 45.45455), '100.00'));
         self::assertFalse(RefundAmount::orderValueMatchesQuote(
             self::intent('loyalty-payment', 'PTS', 1.0, ['currency' => 'PTS', 'value' => '100', 'issuer' => self::ISSUER]),
             '100',

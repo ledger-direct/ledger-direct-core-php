@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Hardcastle\LedgerDirect\Core\Xrpl;
 
 use Brick\Math\BigDecimal;
+use Brick\Math\Exception\MathException;
+use Hardcastle\LedgerDirect\Core\Payment\FloatDecimal;
 use Hardcastle\LedgerDirect\Core\Payment\PaymentIntent;
 use Hardcastle\LedgerDirect\Core\Port\XrplTransactionRepositoryInterface;
 use Hardcastle\LedgerDirect\Core\Sync\LedgerSyncInterface;
+use InvalidArgumentException;
 use Psr\Log\LoggerInterface;
 use Psr\SimpleCache\CacheInterface;
 use Throwable;
@@ -279,7 +282,7 @@ final class SyncService implements LedgerSyncInterface
      */
     public function findTransactionFor(PaymentIntent $intent): ?XrplTransaction
     {
-        foreach ($this->deliveredCandidates($intent) as [$candidate, $delivered]) {
+        foreach ($this->deliveredCandidates($intent, skipRefused: false) as [$candidate, $delivered]) {
             // The old behaviour, kept here alone: the other asset class is noise to this method.
             if (is_array($delivered) !== is_array($intent->amountRequested)) {
                 $this->logger->warning('LedgerDirect: payment in a different asset class on this tag skipped', [
@@ -330,6 +333,32 @@ final class SyncService implements LedgerSyncInterface
         $foreign = [];
 
         foreach ($this->deliveredCandidates($intent) as [$candidate, $delivered]) {
+            try {
+                $aboveZero = self::isAboveZero($delivered);
+            } catch (MathException|InvalidArgumentException $exception) {
+                // A token value that is no number, or a native amount too large for a float, is
+                // as unreadable as 'unavailable': skip it, never abort — a later candidate may
+                // well be the real payment.
+                $this->logger->warning('LedgerDirect: skipping a transaction with an unreadable delivered amount', [
+                    'hash' => $candidate->hash,
+                    'destination_tag' => $intent->destinationTag,
+                    'exception' => $exception->getMessage(),
+                ]);
+
+                continue;
+            }
+
+            if (!$aboveZero) {
+                // A delivered amount of zero is no payment: it neither makes the order
+                // partial nor wrong_asset, nor does it keep an unpaid order from expiring.
+                $this->logger->debug('LedgerDirect: skipping a transaction that delivered zero on this tag', [
+                    'hash' => $candidate->hash,
+                    'destination_tag' => $intent->destinationTag,
+                ]);
+
+                continue;
+            }
+
             if (self::isQuotedAsset($intent, $delivered)) {
                 $quoted[] = [$candidate, $delivered];
             } else {
@@ -378,7 +407,7 @@ final class SyncService implements LedgerSyncInterface
      *
      * @return iterable<array{0: XrplTransaction, 1: float|array{currency: string, value: string, issuer: string}}>
      */
-    private function deliveredCandidates(PaymentIntent $intent): iterable
+    private function deliveredCandidates(PaymentIntent $intent, bool $skipRefused = true): iterable
     {
         foreach ($this->findTransactions($intent->destinationAccount, $intent->destinationTag) as $candidate) {
             if ($candidate->network !== $intent->network) {
@@ -401,11 +430,18 @@ final class SyncService implements LedgerSyncInterface
 
             try {
                 $delivered = $candidate->getDeliveredAmount();
-            } catch (UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException|InvalidArgumentException $exception) {
+                if ($exception instanceof InvalidArgumentException && !$skipRefused) {
+                    // findTransactionFor() keeps its old behaviour: a refused amount throws there.
+                    throw $exception;
+                }
+
                 /*
-                 * The ledger's own 'unavailable' marker, or a delivered
-                 * amount of an unexpected type. Skip it rather than abort:
-                 * a later candidate may well be the real payment.
+                 * The ledger's own 'unavailable' marker, a delivered amount
+                 * of an unexpected type, or one the decoder refuses (drops
+                 * that are no integer, a token amount without an issuer).
+                 * Skip it rather than abort: a later candidate may well be
+                 * the real payment.
                  */
                 $this->logger->warning('LedgerDirect: skipping a transaction with an unreadable delivered amount', [
                     'hash' => $candidate->hash,
@@ -429,6 +465,15 @@ final class SyncService implements LedgerSyncInterface
 
             yield [$candidate, $delivered];
         }
+    }
+
+    /**
+     * @param float|array{currency: string, value: string, issuer: string} $delivered
+     */
+    private static function isAboveZero(float|array $delivered): bool
+    {
+        return (is_array($delivered) ? BigDecimal::of((string) $delivered['value']) : FloatDecimal::of($delivered))
+            ->isPositive();
     }
 
     /**
@@ -467,7 +512,7 @@ final class SyncService implements LedgerSyncInterface
         $total = BigDecimal::zero();
 
         foreach ($amounts as $amount) {
-            $total = $total->plus(BigDecimal::of(is_array($amount) ? (string) $amount['value'] : (string) $amount));
+            $total = $total->plus(is_array($amount) ? BigDecimal::of((string) $amount['value']) : FloatDecimal::of($amount));
         }
 
         if (is_array($intent->amountRequested)) {

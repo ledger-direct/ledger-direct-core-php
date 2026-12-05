@@ -254,6 +254,34 @@ final class PaymentStatusTest extends TestCase
         self::assertSame(PaymentStatus::SCHEMA_VERSION, $xrp['schema_version']);
     }
 
+    /**
+     * Settlement vector A-020: a recorded zero is no payment. The order waits like one with
+     * nothing on it, expires like one, and shows no amount paid — in whatever asset the zero is.
+     */
+    public function testARecordedZeroWaitsAndExpiresLikeNothingArrived(): void
+    {
+        $wrongIssuer = ['currency' => self::USDC['currency'], 'issuer' => 'rSomebodyElse', 'value' => '0'];
+
+        $zeros = [
+            'native zero' => fn (?int $expiry): PaymentIntent => $this->xrpQuote(2.0, $expiry)->withFulfillment('H', 0.0),
+            'quoted token zero' => fn (?int $expiry): PaymentIntent => $this->usdcQuote('2', $expiry)->withFulfillment('H', self::USDC + ['value' => '0.00']),
+            'token zero from another issuer' => fn (?int $expiry): PaymentIntent => $this->usdcQuote('2', $expiry)->withFulfillment('H', $wrongIssuer),
+            'token zero on a native quote' => fn (?int $expiry): PaymentIntent => $this->xrpQuote(2.0, $expiry)->withFulfillment('H', self::USDC + ['value' => '0']),
+        ];
+
+        foreach ($zeros as $case => $intent) {
+            $waiting = $this->derive($intent(self::NOW + 60))->toArray();
+            self::assertSame(PaymentStatus::WAITING, $waiting['state'], $case);
+            self::assertSame(60, $waiting['seconds_left'], $case);
+            self::assertNull($waiting['amount_paid'], $case);
+            self::assertNull($waiting['shortfall'], $case);
+
+            $expired = $this->derive($intent(self::NOW - 1))->toArray();
+            self::assertSame(PaymentStatus::EXPIRED, $expired['state'], $case);
+            self::assertNull($expired['amount_paid'], $case);
+        }
+    }
+
     private function derive(PaymentIntent $intent, ?SettlementPolicy $policy = null): PaymentStatus
     {
         return PaymentStatus::fromIntent($intent, $policy ?? $this->policy, self::NOW);
