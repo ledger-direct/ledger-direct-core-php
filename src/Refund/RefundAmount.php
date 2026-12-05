@@ -8,6 +8,7 @@ use Brick\Math\BigDecimal;
 use Brick\Math\Exception\MathException;
 use Brick\Math\RoundingMode;
 use Hardcastle\LedgerDirect\Core\ChainCatalog;
+use Hardcastle\LedgerDirect\Core\Payment\FloatDecimal;
 use Hardcastle\LedgerDirect\Core\Payment\PaymentIntent;
 use InvalidArgumentException;
 
@@ -74,9 +75,9 @@ final class RefundAmount
                 return false;
             }
 
-            // The quote's own arithmetic (PriceService::quoteAmount()).
-            $quoted = $value->dividedBy((string) $intent->exchangeRate, $decimals, self::rounding('HalfUp', 'HALF_UP'));
-        } catch (MathException) {
+            // The quote's own arithmetic (PriceService::quoteAmount()), the rate read the same way.
+            $quoted = $value->dividedBy(FloatDecimal::of($intent->exchangeRate), $decimals, self::rounding('HalfUp', 'HALF_UP'));
+        } catch (MathException|InvalidArgumentException) {
             return false;
         }
 
