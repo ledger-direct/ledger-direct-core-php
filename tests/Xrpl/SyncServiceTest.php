@@ -18,6 +18,7 @@ use Hardcastle\LedgerDirect\Core\Xrpl\XrplClient;
 use Hardcastle\LedgerDirect\Core\Xrpl\XrplRpcException;
 use Hardcastle\LedgerDirect\Core\Xrpl\XrplTransaction;
 use Hardcastle\LedgerDirect\Core\Tests\IniPrecision;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -1109,6 +1110,18 @@ final class SyncServiceTest extends TestCase
      * The deprecated single-candidate lookup keeps its old behaviour until it is removed, zero
      * included: INVARIANTS.md promises adapters on it no change.
      */
+    public function testTheDeprecatedLookupStillThrowsOnAnAmountTheDecoderRefuses(): void
+    {
+        [, $repository, $service] = $this->makeService();
+        $repository->saveTransactions([
+            $this->xrpPayment('HASH_XRP', ledgerIndex: '800', drops: '2000000'),
+            $this->hydrated(hash: 'HASH_GARBAGE', ledgerIndex: '900', destination: 'rDest', destinationTag: 114729, meta: ['delivered_amount' => '1e309']),
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $service->findTransactionFor($this->xrpIntent(2.0));
+    }
+
     public function testTheDeprecatedLookupStillReturnsAZeroCandidate(): void
     {
         [, $repository, $service] = $this->makeService();

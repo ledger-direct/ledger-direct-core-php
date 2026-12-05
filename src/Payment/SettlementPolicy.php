@@ -49,8 +49,8 @@ final class SettlementPolicy
      * otherwise.
      *
      * A value that is no number (a token value that does not parse, a non-finite float) is not
-     * known to be zero: it counts as arrived, as it did before this rule, so such a record stays
-     * in front of the merchant instead of expiring.
+     * known to be zero, so this rule does not turn it into "nothing arrived": it counts as
+     * arrived, and the record reads as it did before.
      *
      * Public for the same reason as isWrongAsset(): an adapter that shows "payment received"
      * asks this instead of checking `amount_paid` for null itself.

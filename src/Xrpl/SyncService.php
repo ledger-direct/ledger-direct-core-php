@@ -282,7 +282,7 @@ final class SyncService implements LedgerSyncInterface
      */
     public function findTransactionFor(PaymentIntent $intent): ?XrplTransaction
     {
-        foreach ($this->deliveredCandidates($intent) as [$candidate, $delivered]) {
+        foreach ($this->deliveredCandidates($intent, skipRefused: false) as [$candidate, $delivered]) {
             // The old behaviour, kept here alone: the other asset class is noise to this method.
             if (is_array($delivered) !== is_array($intent->amountRequested)) {
                 $this->logger->warning('LedgerDirect: payment in a different asset class on this tag skipped', [
@@ -407,7 +407,7 @@ final class SyncService implements LedgerSyncInterface
      *
      * @return iterable<array{0: XrplTransaction, 1: float|array{currency: string, value: string, issuer: string}}>
      */
-    private function deliveredCandidates(PaymentIntent $intent): iterable
+    private function deliveredCandidates(PaymentIntent $intent, bool $skipRefused = true): iterable
     {
         foreach ($this->findTransactions($intent->destinationAccount, $intent->destinationTag) as $candidate) {
             if ($candidate->network !== $intent->network) {
@@ -431,6 +431,11 @@ final class SyncService implements LedgerSyncInterface
             try {
                 $delivered = $candidate->getDeliveredAmount();
             } catch (UnexpectedValueException|InvalidArgumentException $exception) {
+                if ($exception instanceof InvalidArgumentException && !$skipRefused) {
+                    // findTransactionFor() keeps its old behaviour: a refused amount throws there.
+                    throw $exception;
+                }
+
                 /*
                  * The ledger's own 'unavailable' marker, a delivered amount
                  * of an unexpected type, or one the decoder refuses (drops
