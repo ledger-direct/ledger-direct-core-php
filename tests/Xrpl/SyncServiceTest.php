@@ -1059,6 +1059,25 @@ final class SyncServiceTest extends TestCase
     }
 
     /**
+     * Reading a value to tell a zero must not turn an unreadable candidate into an abort: a token
+     * value that is no number is skipped like 'unavailable', and the real payment still counts.
+     */
+    public function testAnUnreadableTokenValueIsSkippedNotAReasonToAbort(): void
+    {
+        [, $repository, $service, $logger] = $this->makeService();
+        $repository->saveTransactions([
+            $this->xrpPayment('HASH_XRP', ledgerIndex: '800', drops: '2000000'),
+            $this->issuedPayment('HASH_GARBAGE', ledgerIndex: '900', value: 'not-a-number'),
+        ]);
+
+        self::assertSame('HASH_XRP', $service->findFulfillmentFor($this->xrpIntent(2.0))?->hash());
+        self::assertSame('HASH_XRP', $service->findFulfillmentFor($this->rlusdIntent('2.00'))?->hash(), 'the garbage is skipped; the XRP is the wrong-asset fulfillment');
+
+        $skipped = array_filter($logger->records(), static fn (array $r): bool => str_contains($r['message'], 'unreadable delivered amount'));
+        self::assertCount(2, $skipped);
+    }
+
+    /**
      * The deprecated single-candidate lookup keeps its old behaviour until it is removed, zero
      * included: INVARIANTS.md promises adapters on it no change.
      */

@@ -112,12 +112,14 @@ the intent:
 - No time filter: the intent has no creation timestamp, and the tag's uniqueness (random counter
   start since 0.4) is the guarantee that everything on it belongs to this order.
 - Unchanged: a candidate that delivered nothing measurable (not a Payment) and an unreadable
-  delivered amount (the ledger's `"unavailable"`) are skipped and logged — never a reason to abort.
+  delivered amount (the ledger's `"unavailable"`, or a value that is no number) are skipped and
+  logged — never a reason to abort.
 - **A delivered amount of zero is no payment**, on every chain and in every asset: it is skipped
   and logged like a candidate that delivered nothing. It does not count towards the sum, it is never
   the wrong-asset fulfillment, it is not the newest contributing transaction, and it does not keep an
   unpaid order from expiring. `SettlementPolicy::hasArrived()` states the same rule for a stored
-  intent: a record that carries a zero counts as nothing arrived. The refund overview
+  intent: a record that carries a zero counts as nothing arrived; one whose value is no number is
+  not known to be zero and counts as arrived, as before. The refund overview
   (`ReceivedPayments`) leaves it out as well. The deprecated `findTransactionFor()` is the
   exception and keeps its old behaviour, zero included.
   A class mismatch is **not** skipped any more (0.8.1): until then a customer who sent RLUSD for an

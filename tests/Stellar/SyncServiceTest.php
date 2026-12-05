@@ -294,6 +294,20 @@ final class SyncServiceTest extends TestCase
         }
     }
 
+    public function testAnUnreadableAmountIsSkippedNotAReasonToAbort(): void
+    {
+        [, $repository, $service, $logger] = $this->makeService();
+        $repository->savePayments([
+            $this->storedPayment('HASH_XLM_20', ledger: 4800, memoId: 31337, assetCode: 'XLM', assetIssuer: null, amount: '20.0000000'),
+            $this->storedPayment('HASH_GARBAGE', ledger: 4900, memoId: 31337, assetCode: 'TESTUSD', assetIssuer: StellarFixtures::PAYER, amount: 'not-a-number'),
+        ]);
+
+        self::assertSame('HASH_XLM_20', $service->findFulfillmentFor($this->xlmIntent(20.0, memoId: 31337))?->hash());
+
+        $skipped = array_filter($logger->records(), static fn (array $r): bool => str_contains($r['message'], 'unreadable amount'));
+        self::assertCount(1, $skipped);
+    }
+
     public function testAZeroNextToPaymentsDoesNotContributeOrHideThem(): void
     {
         [, $repository, $service] = $this->makeService();

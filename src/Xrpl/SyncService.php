@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Hardcastle\LedgerDirect\Core\Xrpl;
 
 use Brick\Math\BigDecimal;
+use Brick\Math\Exception\MathException;
 use Hardcastle\LedgerDirect\Core\Payment\FloatDecimal;
 use Hardcastle\LedgerDirect\Core\Payment\PaymentIntent;
 use Hardcastle\LedgerDirect\Core\Port\XrplTransactionRepositoryInterface;
@@ -331,7 +332,21 @@ final class SyncService implements LedgerSyncInterface
         $foreign = [];
 
         foreach ($this->deliveredCandidates($intent) as [$candidate, $delivered]) {
-            if (!self::isAboveZero($delivered)) {
+            try {
+                $aboveZero = self::isAboveZero($delivered);
+            } catch (MathException $exception) {
+                // A token value that is no number is as unreadable as 'unavailable': skip it,
+                // never abort — a later candidate may well be the real payment.
+                $this->logger->warning('LedgerDirect: skipping a transaction with an unreadable delivered amount', [
+                    'hash' => $candidate->hash,
+                    'destination_tag' => $intent->destinationTag,
+                    'exception' => $exception->getMessage(),
+                ]);
+
+                continue;
+            }
+
+            if (!$aboveZero) {
                 // A delivered amount of zero is no payment: it neither makes the order
                 // partial nor wrong_asset, nor does it keep an unpaid order from expiring.
                 $this->logger->debug('LedgerDirect: skipping a transaction that delivered zero on this tag', [

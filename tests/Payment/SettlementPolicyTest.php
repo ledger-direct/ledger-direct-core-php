@@ -288,6 +288,20 @@ final class SettlementPolicyTest extends TestCase
     }
 
     /**
+     * A stored token value that is no number is not known to be zero: it still counts as arrived,
+     * as before the zero rule, so a wrong-asset record stays wrong_asset instead of failing.
+     */
+    public function testARecordedValueThatIsNoNumberStillCountsAsArrived(): void
+    {
+        $policy = new SettlementPolicy();
+        $intent = $this->xrpQuote(2.0)->withFulfillment('H', self::USDC + ['value' => 'not-a-number']);
+
+        self::assertTrue($policy->hasArrived($intent));
+        self::assertTrue($policy->isWrongAsset($intent));
+        self::assertSame('2', $policy->shortfall($intent));
+    }
+
+    /**
      * Settlement vector A-020 and its cases: a recorded zero is no payment. It settles nothing,
      * credits nothing, and is not a payment in the wrong asset either, whatever asset it names.
      */
