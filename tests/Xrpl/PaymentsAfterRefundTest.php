@@ -122,6 +122,17 @@ final class PaymentsAfterRefundTest extends TestCase
         self::assertSame([], $this->look());
     }
 
+    public function testADeliveredZeroIsNoPayment(): void
+    {
+        $this->received('SOURCE', '40000000', ledgerIndex: 100);
+        $refund = $this->refund(createdLedger: 250);
+        $this->received('NATIVE_ZERO', '0', ledgerIndex: 300);
+        $this->received('TOKEN_ZERO', ['currency' => self::RLUSD, 'issuer' => self::ISSUER, 'value' => '0.00'], ledgerIndex: 310);
+
+        self::assertSame([], $this->look());
+        self::assertSame([], $this->stored($refund)->findings);
+    }
+
     public function testAPaymentWhoseAmountCannotBeReadIsStillReported(): void
     {
         $this->received('SOURCE', '40000000', ledgerIndex: 100);

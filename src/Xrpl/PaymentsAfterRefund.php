@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Hardcastle\LedgerDirect\Core\Xrpl;
 
+use Brick\Math\BigDecimal;
 use Hardcastle\LedgerDirect\Core\Payment\PaymentIntent;
 use Hardcastle\LedgerDirect\Core\Port\RefundRepositoryInterface;
 use Hardcastle\LedgerDirect\Core\Port\XrplTransactionRepositoryInterface;
@@ -73,7 +74,8 @@ final class PaymentsAfterRefund
             }
 
             $finding = $this->finding($transaction, $ledgerIndex, $now);
-            if ($finding === null) {
+            // A zero is no payment (INVARIANTS.md, "Settlement"); an amount that cannot be read is one.
+            if ($finding === null || ($finding->delivered !== null && BigDecimal::of($finding->delivered->value)->isZero())) {
                 continue;
             }
 

@@ -596,7 +596,8 @@ to the list of received payments:
 
 - every stored, successful transaction on the intent's account and tag, on the intent's network,
   **in any asset**, in a ledger after the one the refund was created in (`created_ledger`; the
-  same ledger is before);
+  same ledger is before). A delivered zero is no payment (see "Settlement"); a delivered amount
+  that cannot be read is one, with `delivered` null;
 - on the **newest** non-cancelled `order_refund` under the platform reference that was created
   before that ledger. Returns and cancelled refunds carry none; a payment between two refunds
   belongs to the older one;

@@ -253,6 +253,8 @@ final class PaymentStatusTest extends TestCase
             'wrong_asset' => $this->usdcQuote('39.00')->withFulfillment('H', ['currency' => self::USDC['currency'], 'issuer' => 'rSomebodyElse', 'value' => '39']),
             'waiting' => $this->xrpQuote(100.0, expiry: self::NOW + 480),
             'expired' => $this->xrpQuote(100.0, expiry: self::NOW - 1),
+            'a recorded native zero' => $this->xrpQuote(100.0)->withFulfillment('H', 0.0),
+            'a recorded token zero' => $this->usdcQuote('39.00')->withFulfillment('H', self::USDC + ['value' => '0.00']),
         ];
 
         foreach ([PaymentStatus::HOLD_OPEN, PaymentStatus::HOLD_EXECUTED] as $hold) {

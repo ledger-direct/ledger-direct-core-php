@@ -103,7 +103,10 @@ final readonly class PaymentStatus
         }
 
         if ($refundHold !== null) {
-            return new self(self::REFUND, $intent->baseAsset, $intent->amountRequested, $intent->amountPaid, null, null, $refundHold);
+            // What arrived, as in every other state: a recorded zero is nothing.
+            $paid = $policy->hasArrived($intent) ? $intent->amountPaid : null;
+
+            return new self(self::REFUND, $intent->baseAsset, $intent->amountRequested, $paid, null, null, $refundHold);
         }
 
         $now ??= (new SystemClock())->now()->getTimestamp();
