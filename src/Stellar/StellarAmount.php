@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Hardcastle\LedgerDirect\Core\Stellar;
 
 use Brick\Math\BigDecimal;
+use Hardcastle\LedgerDirect\Core\Payment\FloatDecimal;
 use Hardcastle\LedgerDirect\Core\Payment\PaymentIntent;
 
 /**
@@ -43,7 +44,7 @@ final class StellarAmount
      */
     public static function toWire(float|string $amount): string
     {
-        $decimal = BigDecimal::of((string) $amount);
+        $decimal = is_float($amount) ? FloatDecimal::of($amount) : BigDecimal::of($amount);
 
         if ($decimal->getScale() > self::XLM_DECIMALS) {
             $stripped = BigDecimal::of(PaymentIntent::plainDecimal($decimal));

@@ -63,8 +63,8 @@ final readonly class PaymentStatus
      * Derives the state in this order — the order is part of the contract:
      *
      *  1. the policy says settled            → settled
-     *  2. nothing paid and expiry passed     → expired
-     *  3. nothing paid                       → waiting
+     *  2. nothing arrived and expiry passed  → expired
+     *  3. nothing arrived                    → waiting
      *  4. paid, but currency/issuer differ   → wrong_asset
      *  5. otherwise                          → partial
      *
@@ -83,7 +83,8 @@ final readonly class PaymentStatus
             return new self(self::SETTLED, $intent->baseAsset, $intent->amountRequested, $intent->amountPaid, null, null);
         }
 
-        if ($intent->amountPaid === null) {
+        // "Nothing arrived" is the policy's call: a recorded zero is no payment either.
+        if (!$policy->hasArrived($intent)) {
             if ($intent->expiry !== null && $now >= $intent->expiry) {
                 return new self(self::EXPIRED, $intent->baseAsset, $intent->amountRequested, null, null, null);
             }

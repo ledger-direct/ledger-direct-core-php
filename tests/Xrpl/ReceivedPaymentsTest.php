@@ -225,6 +225,17 @@ final class ReceivedPaymentsTest extends TestCase
         self::assertSame([], $this->overview(self::xrpIntent(100.0))->payments);
     }
 
+    public function testWhatDeliveredZeroIsNotAPayment(): void
+    {
+        $this->received('A', '0');
+        $this->received('B', ['currency' => 'USD', 'issuer' => self::CUSTOMER, 'value' => '0']);
+
+        $overview = $this->overview(self::xrpIntent(100.0));
+
+        self::assertSame([], $overview->payments);
+        self::assertSame('0', $overview->received);
+    }
+
     public function testAPaymentOnAnotherTagIsNotTheOrders(): void
     {
         $this->received('A', '100000000', tag: self::TAG + 1);

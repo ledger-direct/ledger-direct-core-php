@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Hardcastle\LedgerDirect\Core\Price;
 
-use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Hardcastle\LedgerDirect\Core\Clock\SystemClock;
+use Hardcastle\LedgerDirect\Core\Payment\FloatDecimal;
 use Hardcastle\LedgerDirect\Core\Xrpl\StablecoinRegistry;
 use InvalidArgumentException;
 use Psr\Clock\ClockInterface;
@@ -139,8 +139,8 @@ final class PriceService
 
         $exchangeRate = $this->exchangeRate($provider, $baseAsset, $quoteCurrency, $network);
 
-        $amount = BigDecimal::of((string) $total)
-            ->dividedBy((string) $exchangeRate, $roundPlaces, self::halfUp());
+        $amount = FloatDecimal::of($total)
+            ->dividedBy(FloatDecimal::of($exchangeRate), $roundPlaces, self::halfUp());
 
         return new AmountQuote(
             baseAsset: $baseAsset,

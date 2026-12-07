@@ -17,11 +17,15 @@ use Hardcastle\LedgerDirect\Core\Xrpl\SyncService;
 use Hardcastle\LedgerDirect\Core\Xrpl\XrplClient;
 use Hardcastle\LedgerDirect\Core\Xrpl\XrplRpcException;
 use Hardcastle\LedgerDirect\Core\Xrpl\XrplTransaction;
+use Hardcastle\LedgerDirect\Core\Tests\IniPrecision;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class SyncServiceTest extends TestCase
 {
+    use IniPrecision;
+
     private const OWN_ADDRESS = 'rOwnAddress';
 
     private const RLUSD_CURRENCY = '524C555344000000000000000000000000000000';
@@ -940,6 +944,190 @@ final class SyncServiceTest extends TestCase
         [, , $service] = $this->makeService();
 
         self::assertNull($service->findFulfillmentFor($this->xrpIntent()));
+    }
+
+    /**
+     * Settlement vectors B-014, B-016 and B-020: native payments add up to the exact sum whatever
+     * php.ini's precision is. A cast lost a drop of 123456789.123456 at the default 14, and at 17
+     * left 832.86877 short by 0.00000000000011, so an exact split never settled at tolerance 0.
+     */
+    #[DataProvider('precisions')]
+    public function testNativePaymentsAddUpExactlyUnderEveryPrecision(string $precision): void
+    {
+        $cases = [
+            'B-014' => [123456789.123456, ['100000000000001', '23456789123455'], '123456789.123456'],
+            'B-016' => [1.0, ['100000', '200000'], '0.3'],
+            'B-020' => [832.86877, ['787846415', '45022355'], '832.86877'],
+        ];
+
+        foreach ($cases as $case => [$requested, $drops, $sum]) {
+            [, $repository, $service] = $this->makeService();
+            $repository->saveTransactions(array_map(
+                fn (int $i): XrplTransaction => $this->xrpPayment("HASH_{$i}", ledgerIndex: (string) (800 + $i), drops: $drops[$i]),
+                array_keys($drops),
+            ));
+            $intent = $this->xrpIntent($requested);
+
+            [$paid, $settled] = self::atPrecision($precision, static function () use ($service, $intent): array {
+                $fulfilled = $service->findFulfillmentFor($intent)?->applyTo($intent);
+
+                return [$fulfilled?->amountPaidValue(), $fulfilled !== null && (new SettlementPolicy('0'))->isSettled($fulfilled)];
+            });
+
+            self::assertSame($sum, $paid, $case);
+            self::assertSame($case !== 'B-016', $settled, $case);
+        }
+    }
+
+    /**
+     * Settlement vector B-015 and its cases: a transaction that delivered zero is no payment — not
+     * in the quoted asset, not in another one. The order goes on waiting and can expire.
+     */
+    public function testATransactionThatDeliveredZeroIsNoPayment(): void
+    {
+        $zeros = [
+            'native zero on a native quote' => [$this->xrpIntent(2.0), $this->xrpPayment('HASH_ZERO', ledgerIndex: '900', drops: '0')],
+            'quoted token zero' => [$this->rlusdIntent('2.00'), $this->issuedPayment('HASH_ZERO', ledgerIndex: '900', value: '0')],
+            'quoted token zero with a scale' => [$this->rlusdIntent('2.00'), $this->issuedPayment('HASH_ZERO', ledgerIndex: '900', value: '0.00')],
+            'token zero from another issuer' => [$this->rlusdIntent('2.00'), $this->issuedPayment('HASH_ZERO', ledgerIndex: '900', value: '0', issuer: 'rImpostorIssuerAddress')],
+            'native zero on a token quote' => [$this->rlusdIntent('2.00'), $this->xrpPayment('HASH_ZERO', ledgerIndex: '900', drops: '0')],
+            'token zero on a native quote' => [$this->xrpIntent(2.0), $this->issuedPayment('HASH_ZERO', ledgerIndex: '900', value: '0')],
+        ];
+
+        foreach ($zeros as $case => [$intent, $zero]) {
+            [, $repository, $service, $logger] = $this->makeService();
+            $repository->saveTransactions([$zero]);
+
+            self::assertNull($service->findFulfillmentFor($intent), $case);
+            self::assertSame(PaymentStatus::WAITING, PaymentStatus::fromIntent($intent, new SettlementPolicy())->state(), $case);
+
+            $skipped = array_filter($logger->records(), static fn (array $r): bool => str_contains($r['message'], 'delivered zero'));
+            self::assertCount(1, $skipped, $case);
+        }
+    }
+
+    /**
+     * A zero in the quoted asset does not hide a payment in another asset: with nothing above zero
+     * in the quoted asset, the foreign payment is the fulfillment and the order is wrong_asset.
+     */
+    public function testAQuotedZeroDoesNotHideAPaymentInAnotherAsset(): void
+    {
+        [, $repository, $service] = $this->makeService();
+        $repository->saveTransactions([
+            $this->xrpPayment('HASH_XRP', ledgerIndex: '800', drops: '1000000'),
+            $this->issuedPayment('HASH_RLUSD_ZERO', ledgerIndex: '900', value: '0'),
+        ]);
+        $intent = $this->rlusdIntent('2.00');
+
+        $fulfillment = $service->findFulfillmentFor($intent);
+
+        self::assertSame('HASH_XRP', $fulfillment?->hash());
+        self::assertSame(PaymentStatus::WRONG_ASSET, PaymentStatus::fromIntent($fulfillment->applyTo($intent), new SettlementPolicy())->state());
+    }
+
+    /**
+     * When the newest foreign transaction delivered zero, the newest one that delivered something
+     * is the wrong-asset fulfillment.
+     */
+    public function testAForeignZeroIsNotTheNewestForeignPayment(): void
+    {
+        [, $repository, $service] = $this->makeService();
+        $repository->saveTransactions([
+            $this->issuedPayment('HASH_RLUSD_3', ledgerIndex: '800', value: '3'),
+            $this->issuedPayment('HASH_RLUSD_ZERO', ledgerIndex: '900', value: '0'),
+        ]);
+
+        self::assertSame('HASH_RLUSD_3', $service->findFulfillmentFor($this->xrpIntent(2.0))?->hash());
+    }
+
+    /**
+     * A zero next to real payments in the quoted asset changes nothing: the sum stays, and the
+     * zero is not the newest *contributing* transaction even when it is the newest on the tag.
+     */
+    public function testAZeroNextToPaymentsInTheQuotedAssetDoesNotContribute(): void
+    {
+        [, $repository, $service] = $this->makeService();
+        $repository->saveTransactions([
+            $this->xrpPayment('HASH_1', ledgerIndex: '800', drops: '1000000'),
+            $this->xrpPayment('HASH_ZERO', ledgerIndex: '900', drops: '0'),
+        ]);
+
+        $fulfillment = $service->findFulfillmentFor($this->xrpIntent(2.0));
+
+        self::assertSame(1, $fulfillment?->count());
+        self::assertSame('HASH_1', $fulfillment?->hash());
+        self::assertSame(1.0, $fulfillment?->amountPaid);
+    }
+
+    /**
+     * Reading a value to tell a zero must not turn an unreadable candidate into an abort: a token
+     * value that is no number is skipped like 'unavailable', and the real payment still counts.
+     */
+    public function testAnUnreadableTokenValueIsSkippedNotAReasonToAbort(): void
+    {
+        [, $repository, $service, $logger] = $this->makeService();
+        $repository->saveTransactions([
+            $this->xrpPayment('HASH_XRP', ledgerIndex: '800', drops: '2000000'),
+            $this->issuedPayment('HASH_GARBAGE', ledgerIndex: '900', value: 'not-a-number'),
+        ]);
+
+        self::assertSame('HASH_XRP', $service->findFulfillmentFor($this->xrpIntent(2.0))?->hash());
+        self::assertSame('HASH_XRP', $service->findFulfillmentFor($this->rlusdIntent('2.00'))?->hash(), 'the garbage is skipped; the XRP is the wrong-asset fulfillment');
+
+        $skipped = array_filter($logger->records(), static fn (array $r): bool => str_contains($r['message'], 'unreadable delivered amount'));
+        self::assertCount(2, $skipped);
+    }
+
+    /**
+     * The other shapes of an unreadable amount: drops the decoder refuses, drops too many for a
+     * float, and a token amount without an issuer. Each one is skipped, and the real payment on
+     * the tag still counts, for the quoted asset and as the wrong-asset fulfillment.
+     */
+    public function testEveryUnreadableShapeIsSkippedNotAReasonToAbort(): void
+    {
+        $unreadable = [
+            'drops in exponent notation' => '1e309',
+            'drops too many for a float' => str_repeat('9', 320),
+            'a token amount without an issuer' => ['currency' => self::RLUSD_CURRENCY, 'value' => '5'],
+        ];
+
+        foreach ($unreadable as $shape => $delivered) {
+            [, $repository, $service, $logger] = $this->makeService();
+            $repository->saveTransactions([
+                $this->xrpPayment('HASH_XRP', ledgerIndex: '800', drops: '2000000'),
+                $this->hydrated(hash: 'HASH_GARBAGE', ledgerIndex: '900', destination: 'rDest', destinationTag: 114729, meta: ['delivered_amount' => $delivered]),
+            ]);
+
+            self::assertSame('HASH_XRP', $service->findFulfillmentFor($this->xrpIntent(2.0))?->hash(), $shape);
+            self::assertSame('HASH_XRP', $service->findFulfillmentFor($this->rlusdIntent('2.00'))?->hash(), $shape);
+
+            $skipped = array_filter($logger->records(), static fn (array $r): bool => str_contains($r['message'], 'unreadable delivered amount'));
+            self::assertCount(2, $skipped, $shape);
+        }
+    }
+
+    /**
+     * The deprecated single-candidate lookup keeps its old behaviour until it is removed, zero
+     * included: INVARIANTS.md promises adapters on it no change.
+     */
+    public function testTheDeprecatedLookupStillThrowsOnAnAmountTheDecoderRefuses(): void
+    {
+        [, $repository, $service] = $this->makeService();
+        $repository->saveTransactions([
+            $this->xrpPayment('HASH_XRP', ledgerIndex: '800', drops: '2000000'),
+            $this->hydrated(hash: 'HASH_GARBAGE', ledgerIndex: '900', destination: 'rDest', destinationTag: 114729, meta: ['delivered_amount' => '1e309']),
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $service->findTransactionFor($this->xrpIntent(2.0));
+    }
+
+    public function testTheDeprecatedLookupStillReturnsAZeroCandidate(): void
+    {
+        [, $repository, $service] = $this->makeService();
+        $repository->saveTransactions([$this->xrpPayment('HASH_ZERO', ledgerIndex: '900', drops: '0')]);
+
+        self::assertSame('HASH_ZERO', $service->findTransactionFor($this->xrpIntent(2.0))?->hash);
     }
 
     private function xrpPayment(string $hash, string $ledgerIndex, string $drops): XrplTransaction
