@@ -172,8 +172,10 @@ Expected: the refund is executed and booked without any page being open.
 1. Pay part of an order; refund that payment and execute it.
 2. Pay the missing part.
 
-Expected: the order is **not** marked paid by itself. The new payment is shown to the merchant.
-(The core does not subtract refunds from what counts as paid; see "Known gaps".)
+Expected: the order is **not** marked paid by itself. The new payment is a finding
+`payment_after_refund` on the refund and reported to the merchant; the status answers `refund`
+(`executed`), not `settled`. (The core does not subtract refunds from what counts as paid; see
+"Known gaps".)
 
 ### RF-18 — A cancelled order that was paid
 
@@ -186,8 +188,9 @@ Expected: the payment is listed and refundable although the order is cancelled.
 1. Pay part of an order; create an order refund and leave it open.
 2. Open the payment page.
 
-Expected: the page shows that a refund is in progress instead of asking for the rest. After the
-refund is cancelled the page asks for payment again.
+Expected: the page shows that a refund is in progress instead of asking for the rest; the status
+answers `refund` (`open`). After the refund is cancelled the page, loaded again, asks for payment
+again.
 
 ## Other assets and chains
 

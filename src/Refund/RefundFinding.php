@@ -10,8 +10,9 @@ use InvalidArgumentException;
 /**
  * Something on the ledger that concerns a refund and is not its clean execution: a payment that
  * went to the refund's destination with the wrong tag or amount, a second one, one the ledger
- * refused. Kept on the refund and shown to the merchant, so that no payment from the merchant's
- * account to a refund's destination goes unnoticed (INVARIANTS.md, "Refund").
+ * refused, or a payment the customer made on the order after it was refunded. Kept on the refund
+ * and shown to the merchant, so that no payment from the merchant's account to a refund's
+ * destination, and none on a refunded order, goes unnoticed (INVARIANTS.md, "Refund").
  *
  * The code is stable; an adapter maps it to a text. One finding per refund and transaction.
  */
@@ -41,6 +42,12 @@ final readonly class RefundFinding
     /** The ledger refused a payment to the destination; `result` says why, e.g. `tecDST_TAG_NEEDED`. */
     public const FAILED_ATTEMPT = 'failed_attempt';
 
+    /**
+     * A payment that arrived on the order's identifier after the order refund was created, in
+     * any asset. Incoming: `account` is the customer, `destination` the receiving account.
+     */
+    public const PAYMENT_AFTER_REFUND = 'payment_after_refund';
+
     public const CODES = [
         self::DESTINATION_MISMATCH,
         self::TAG_MISMATCH,
@@ -50,6 +57,7 @@ final readonly class RefundFinding
         self::PAID_BEFORE,
         self::UNREADABLE,
         self::FAILED_ATTEMPT,
+        self::PAYMENT_AFTER_REFUND,
     ];
 
     /**

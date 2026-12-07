@@ -9,7 +9,8 @@ Shopware repo `ledger-direct-shopware6`; this document ports its **fixed** logic
 parsing, no `RippleOracle`, catches logged via PSR-3, `hash`-unique index, `ledger_direct_*` table
 names).
 
-Breaking this contract is a semver-major change (see `CLAUDE.md`, section 2).
+Breaking this contract is a semver-major change (LD-0017). Before 1.0 a breaking change takes the
+next minor version, which a caret constraint such as `^0.13` does not take.
 
 The services this contract describes are wired through one composition root,
 `Core\LedgerDirect::create()`: every port in once, every service out, each built lazily and
@@ -157,30 +158,38 @@ the intent:
 
 ## Payment status
 
-Decision: LD-0038, LD-0040, LD-0041
+Decision: LD-0038, LD-0040, LD-0041, LD-0096
 
 "Is this order paid?" has one answer shape across every platform: `Core\Payment\PaymentStatus`,
-**derived** from a `PaymentIntent`, a `SettlementPolicy` and the clock — never stored, no new
-record, no migration. Every platform's status endpoint serializes it and appends only what the
-platform alone knows.
+**derived** from a `PaymentIntent`, a `SettlementPolicy`, the clock and, on a platform with
+refunds, whether a refund holds the order — never stored, no new record, no migration. Every
+platform's status endpoint serializes it and appends only what the platform alone knows.
 
-Exactly five states, each of which a payment page must be able to show:
+Exactly six states, each of which a payment page must be able to show:
 
 | State | Meaning | Extra fields |
 |---|---|---|
 | `waiting` | Nothing arrived (no `amount_paid`, or a zero), quote still valid | `seconds_left` |
 | `partial` | Arrived in the quoted asset, does not settle — `amount_paid` is the **sum** of every payment in the quoted asset on this tag | `amount_paid`, `shortfall` |
 | `wrong_asset` | Arrived, but another asset: the other asset class (a token for an XRP request or XRP for a token request), another currency code, or another issuer | `amount_paid`, `shortfall` |
-| `settled` | Paid — the only terminal state | `amount_paid` |
+| `settled` | Paid — terminal | `amount_paid` |
 | `expired` | Nothing arrived, quote expired | — |
+| `refund` | A refund of the order's money holds the order (see "Refund", "The hold"): nothing is asked for, and nothing that arrives makes it paid — terminal | `amount_paid`, `refund` |
 
 **Derivation order is part of the contract:**
 
+0. a hold is passed → `refund`
 1. `SettlementPolicy::isSettled()` → `settled`
 2. nothing arrived (`SettlementPolicy::hasArrived()` is false) **and** `now >= expiry` → `expired`
 3. nothing arrived → `waiting`
 4. `SettlementPolicy::isWrongAsset()` → `wrong_asset`
 5. otherwise → `partial`
+
+A held order is `refund` whatever arrived: what arrived still counts the money that goes back, so it
+is neither shown as progress towards the order nor called `settled`, and `expired` would say that
+nothing arrived. An adapter with refunds **must** pass the hold (`RefundService::holdOn()`) to
+every status it answers, for an order that still waits and for one that is closed; one without
+refunds passes none and never answers `refund`.
 
 A partial payment on an expired quote is `partial`, not `expired`: the customer sent real money,
 and the page must say so before it talks about validity periods. `expired` means only "nothing
@@ -192,19 +201,23 @@ never `0` in `waiting`; a quote without an `expiry` never expires and has no cou
 
 | Field | Shape |
 |---|---|
-| `schema_version` | Integer, currently `1`. First field, as in `PaymentIntent`. |
-| `state` | One of the five values above. |
+| `schema_version` | Integer, currently `2` (`1` until 0.13.x: five states, without `refund`). First field, as in `PaymentIntent`. |
+| `state` | One of the six values above. |
 | `base_asset` | As in the intent. |
 | `amount_requested` | As in the intent, same shape rule. |
-| `amount_paid` | What actually arrived, as in the intent — **decoded**, undiminished, and in `wrong_asset` the *delivered* asset, so the page can name the wrong token. Null while nothing arrived, also when the record carries a zero. |
+| `amount_paid` | What actually arrived, as in the intent — **decoded**, undiminished, and in `wrong_asset` the *delivered* asset, so the page can name the wrong token. Null while nothing arrived, also when the record carries a zero. In `refund` too: what arrived, not what is left after the refund. |
 | `shortfall` | What is still due, **in the shape of `amount_requested`**: a float for a native asset, an `IssuedCurrencyAmount` carrying the *quoted* currency and issuer for everything else. Null unless `partial` or `wrong_asset`. In `wrong_asset` it is the whole request: nothing was credited. |
 | `seconds_left` | Only in `waiting`, else null. |
+| `refund` | Only in `refund`: `open` while the refund that holds the order awaits its payment, `executed` once it was paid. Else null. |
 
 - **`redirect` is not in the payload.** Building a URL is platform work; the adapter appends it
   to the serialized form. The core knows no HTTP.
 - **Amount formatting stays out.** The core returns numbers, the adapter turns them into text.
-- **Only `settled` is terminal** (`isTerminal()`). A frontend keeps polling through `partial` and
-  `wrong_asset` so a top-up is noticed, and through `expired` so a late payment is.
+- **`settled` and `refund` are terminal** (`isTerminal()`). A frontend keeps polling through
+  `partial` and `wrong_asset` so a top-up is noticed, and through `expired` so a late payment is.
+  On `refund` there is nothing to wait for: the page shows that the order's money goes back, or
+  went back, and asks for nothing. A refund withdrawn later is seen on the next load. The ledger
+  is still synced by the platform's scheduled task, so what arrives meanwhile is stored.
 - **Throttling is mandatory.** A status endpoint syncs with the ledger only when the receiving
   account's last sync is older than `PaymentStatus::MIN_SYNC_INTERVAL_SECONDS` (5 s); otherwise
   it answers from the stored intent, in the same shape. The core ships `Core\Xrpl\SyncThrottle`
@@ -305,9 +318,10 @@ What the ledger would refuse anyway (no trust line, an account that requires a t
 an account that does not exist) costs a fee and loses nothing. The core checks for it to spare the
 merchant the attempt; it is help, not protection.
 
-Services: `Xrpl\RefundService` (preview, create, cancel, attach, booking),
-`Xrpl\RefundReconciler` (finds the payments), `Xrpl\ReceivedPayments` (what an order received and
-what can still go back). Record: `Refund\Refund`. Port: `Port\RefundRepositoryInterface`. All take
+Services: `Xrpl\RefundService` (preview, create, cancel, attach, booking, the hold, payments after
+a refund), `Xrpl\RefundReconciler` (finds the payments), `Xrpl\ReceivedPayments` (what an order
+received and what can still go back), `Xrpl\PaymentsAfterRefund` (what arrived on an order after
+a refund of its money). Record: `Refund\Refund`. Port: `Port\RefundRepositoryInterface`. All take
 the chain like the other XRPL classes; a shop on both chains holds two roots.
 
 ### The record
@@ -338,7 +352,9 @@ numbers and never a database ENUM:
 `executed_account` and `amount` next to `delivered_amount` show how. Amounts are decimal strings
 (`Xrpl\LedgerAmount`), never a float in the record and never a numeric column. A null
 `asset_issuer` marks the native asset. `fromRow()` reads strictly: an unknown status, a damaged
-`findings` column or a missing column is refused, not half read.
+`findings` column or a missing column is refused, not half read. So is an unknown finding code: a
+record with a `payment_after_refund` finding (0.14.0) cannot be read by an older core, and a
+platform does not go back to one once such a finding is written.
 
 **Purpose** is decided by what the source payment is, not chosen freely
 (`Xrpl\ReceivedPayments`):
@@ -483,6 +499,7 @@ assumed to be the refund:
 | `paid_before` | fits, but is from before the refund was created |
 | `unreadable` | a successful transaction whose delivered amount cannot be read (not a `Payment`; Xahau's `Remit`) |
 | `failed_attempt` | the ledger refused it; `result` says why (`tecDST_TAG_NEEDED`, `tecPATH_DRY`) |
+| `payment_after_refund` | an **incoming** payment on the order, after the refund was created; see "Payments after a refund" |
 
 A refused payment is validated and in the **sender's** `account_tx`, never in the destination's
 (recorded on both testnets on 2026-11-20). It delivered nothing and the refund stays open.
@@ -554,6 +571,50 @@ runs out is overtaken, and its `markBooked()` is then refused — after it may h
 a platform does when it books must be safe to do twice (a state that is already set stays set,
 a note is written under the refund's id).
 
+### The hold
+
+Decision: LD-0052, LD-0096
+
+While a refund of the order's money is open or executed, the order is **held**: no payment makes
+it paid by itself, the payment page asks for nothing, and the status is `refund` (see "Payment
+status"). Which refund holds an order is the core's rule, not the platform's state:
+`RefundService::holding()` — among the refunds filed under the order's platform reference on the
+intent's network, purpose `order_refund`, not cancelled: an open one if there is one, else the
+newest executed one. Returns hold nothing; a cancelled refund holds nothing. `holdOn()` gives the
+same answer as `PaymentStatus::HOLD_OPEN`, `HOLD_EXECUTED` or null.
+
+A refund table that cannot be read throws. What that means for the order is the platform's to
+decide; it must not make the order paid on a guess.
+
+### Payments after a refund
+
+Decision: LD-0052, LD-0054, LD-0096
+
+A customer may pay an order again after its money was refunded, or while the refund is open; a
+wallet keeps address and tag. Such a payment is a finding `payment_after_refund`
+(`RefundService::lookForPaymentsAfter()`), so it is reported like every other finding and not left
+to the list of received payments:
+
+- every stored, successful transaction on the intent's account and tag, on the intent's network,
+  **in any asset**, in a ledger after the one the refund was created in (`created_ledger`; the
+  same ledger is before) that delivered money: a readable amount above zero, whatever the type,
+  as the payment sync counts it, or no readable amount on a `Payment`, a `Remit` or a row without
+  a type (then `delivered` is null). A delivered zero is no payment (see "Settlement"), and an
+  `EscrowCreate`, `CheckCreate` or any other type that delivered nothing is none;
+- on the **newest** non-cancelled `order_refund` under the platform reference that was created
+  before that ledger. Returns and cancelled refunds carry none; a payment between two refunds
+  belongs to the older one;
+- only while that refund is followed up: open, or closed within `RefundReconciler::GRACE_SECONDS`.
+  The newest carrier decides: one outside its follow-up does not hand the payment to an older one;
+- once per refund and transaction, written with the version check; a refund that keeps changing
+  gets it on the next look. A finding's `account` is then the customer and `destination` the
+  receiving account, the other way round from the findings of the paying account.
+
+The look reads the database only. What it sees is what the payment sync stored, so the platform
+syncs the intent's receiving account before it looks, and before `create()` a refund, so that a
+payment that was on the ledger before the refund is not mistaken for one after it. The scheduled
+task looks for every order with a refund it follows up, and reports every new finding.
+
 ### Tables
 
 Decision: LD-0053
@@ -597,8 +658,10 @@ Not everything can be prevented, and the contract says so:
 - A refund is always in the received asset; none in the asset a customer spent through the
   ledger's exchange.
 - Refunds are not subtracted from what counts as paid: `SyncService::findFulfillmentFor()` and
-  `PaymentStatus` do not know them. A platform must not let a payment that arrives after an
-  order refund settle the order by itself.
+  `SettlementPolicy` do not know them. `PaymentStatus` knows the hold and answers `refund`; a
+  platform must not let a payment that arrives after an order refund settle the order by itself.
+- A payment on a refunded order later than the refund's follow-up is only listed with the order's
+  received payments, as a late payment on any closed order is.
 - No signing in the browser, no confirmation of the destination by the customer.
 - A token whose issuer charges a transfer fee: the request names the amount to deliver, and a
   wallet that sets `SendMax` to the same amount cannot pay it (`transfer_fee` warns).

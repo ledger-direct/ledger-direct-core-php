@@ -32,13 +32,14 @@ final class PaymentStatusTest extends TestCase
         self::assertSame(PaymentStatus::WAITING, $status->state());
         self::assertFalse($status->isTerminal());
         self::assertSame([
-            'schema_version' => 1,
+            'schema_version' => 2,
             'state' => 'waiting',
             'base_asset' => 'XRP',
             'amount_requested' => 100.0,
             'amount_paid' => null,
             'shortfall' => null,
             'seconds_left' => 480,
+            'refund' => null,
         ], $status->toArray());
     }
 
@@ -49,13 +50,14 @@ final class PaymentStatusTest extends TestCase
         self::assertSame(PaymentStatus::EXPIRED, $status->state());
         self::assertFalse($status->isTerminal());
         self::assertSame([
-            'schema_version' => 1,
+            'schema_version' => 2,
             'state' => 'expired',
             'base_asset' => 'XRP',
             'amount_requested' => 100.0,
             'amount_paid' => null,
             'shortfall' => null,
             'seconds_left' => null,
+            'refund' => null,
         ], $status->toArray());
     }
 
@@ -90,13 +92,14 @@ final class PaymentStatusTest extends TestCase
         self::assertSame(PaymentStatus::PARTIAL, $status->state());
         self::assertFalse($status->isTerminal());
         self::assertSame([
-            'schema_version' => 1,
+            'schema_version' => 2,
             'state' => 'partial',
             'base_asset' => 'XRP',
             'amount_requested' => 26.75411,
             'amount_paid' => 0.84,
             'shortfall' => 25.91411,
             'seconds_left' => null,
+            'refund' => null,
         ], $status->toArray());
     }
 
@@ -176,13 +179,14 @@ final class PaymentStatusTest extends TestCase
         self::assertSame(PaymentStatus::SETTLED, $status->state());
         self::assertTrue($status->isTerminal());
         self::assertSame([
-            'schema_version' => 1,
+            'schema_version' => 2,
             'state' => 'settled',
             'base_asset' => 'XRP',
             'amount_requested' => 100.0,
             'amount_paid' => 100.0,
             'shortfall' => null,
             'seconds_left' => null,
+            'refund' => null,
         ], $status->toArray());
     }
 
@@ -219,7 +223,7 @@ final class PaymentStatusTest extends TestCase
         );
     }
 
-    public function testOnlySettledIsTerminal(): void
+    public function testOnlySettledAndRefundAreTerminal(): void
     {
         $statuses = [
             'waiting' => $this->derive($this->xrpQuote(100.0, expiry: self::NOW + 480)),
@@ -227,11 +231,101 @@ final class PaymentStatusTest extends TestCase
             'partial' => $this->derive($this->xrpQuote(100.0)->withFulfillment('H', 10.0)),
             'wrong_asset' => $this->derive($this->usdcQuote('39.00')->withFulfillment('H', ['currency' => self::USDC['currency'], 'issuer' => 'rSomebodyElse', 'value' => '39'])),
             'settled' => $this->derive($this->xrpQuote(100.0)->withFulfillment('H', 100.0)),
+            'refund' => $this->derive($this->xrpQuote(100.0)->withFulfillment('H', 10.0), hold: PaymentStatus::HOLD_OPEN),
         ];
 
         foreach ($statuses as $expected => $status) {
             self::assertSame($expected, $status->state());
-            self::assertSame($expected === 'settled', $status->isTerminal(), $expected);
+            self::assertSame(in_array($expected, ['settled', 'refund'], true), $status->isTerminal(), $expected);
+        }
+    }
+
+    /**
+     * A refund of the order's money holds the order: whatever arrived, the status is `refund`,
+     * never `settled`, and it asks for nothing. Each state the order would otherwise have.
+     */
+    public function testAHoldComesBeforeEveryOtherState(): void
+    {
+        $orders = [
+            'settled' => $this->xrpQuote(100.0)->withFulfillment('H', 100.0),
+            'partial' => $this->xrpQuote(100.0)->withFulfillment('H', 10.0),
+            'partial, expired' => $this->xrpQuote(100.0, expiry: self::NOW - 1)->withFulfillment('H', 10.0),
+            'wrong_asset' => $this->usdcQuote('39.00')->withFulfillment('H', ['currency' => self::USDC['currency'], 'issuer' => 'rSomebodyElse', 'value' => '39']),
+            'waiting' => $this->xrpQuote(100.0, expiry: self::NOW + 480),
+            'expired' => $this->xrpQuote(100.0, expiry: self::NOW - 1),
+            'a recorded native zero' => $this->xrpQuote(100.0)->withFulfillment('H', 0.0),
+            'a recorded token zero' => $this->usdcQuote('39.00')->withFulfillment('H', self::USDC + ['value' => '0.00']),
+        ];
+
+        foreach ([PaymentStatus::HOLD_OPEN, PaymentStatus::HOLD_EXECUTED] as $hold) {
+            foreach ($orders as $name => $intent) {
+                $status = $this->derive($intent, hold: $hold);
+                $payload = $status->toArray();
+
+                self::assertSame(PaymentStatus::REFUND, $status->state(), "{$name}, {$hold}");
+                self::assertSame($hold, $payload['refund'], "{$name}, {$hold}");
+                self::assertSame($this->derive($intent)->toArray()['amount_paid'], $payload['amount_paid'], "{$name}, {$hold}: what arrived, as without the hold");
+                self::assertNull($payload['shortfall'], "{$name}, {$hold}: nothing is asked for");
+                self::assertNull($payload['seconds_left'], "{$name}, {$hold}: no countdown");
+            }
+        }
+    }
+
+    public function testAHeldOrderCarriesWhatArrivedInEitherAmountShape(): void
+    {
+        $xrp = $this->derive($this->xrpQuote(40.0)->withFulfillment('H', 64.0), hold: PaymentStatus::HOLD_EXECUTED)->toArray();
+        $usdc = $this->derive($this->usdcQuote('39.00')->withFulfillment('H', self::USDC + ['value' => '50']), hold: PaymentStatus::HOLD_OPEN)->toArray();
+
+        self::assertSame([
+            'schema_version' => 2,
+            'state' => 'refund',
+            'base_asset' => 'XRP',
+            'amount_requested' => 40.0,
+            'amount_paid' => 64.0,
+            'shortfall' => null,
+            'seconds_left' => null,
+            'refund' => 'executed',
+        ], $xrp);
+        self::assertSame(self::USDC + ['value' => '50'], $usdc['amount_paid']);
+        self::assertSame('open', $usdc['refund']);
+        self::assertSame(array_keys($xrp), array_keys($usdc));
+    }
+
+    public function testAHeldOrderOnWhichNothingArrivedHasNoAmountPaid(): void
+    {
+        $payload = $this->derive($this->xrpQuote(100.0, expiry: self::NOW - 1), hold: PaymentStatus::HOLD_OPEN)->toArray();
+
+        self::assertSame('refund', $payload['state']);
+        self::assertNull($payload['amount_paid']);
+    }
+
+    public function testOnlyTheTwoHoldsAreAccepted(): void
+    {
+        foreach (['', 'cancelled', 'OPEN', 'refund'] as $hold) {
+            try {
+                $this->derive($this->xrpQuote(100.0), hold: $hold);
+                self::fail("'{$hold}' was taken as a hold");
+            } catch (\InvalidArgumentException $exception) {
+                self::assertStringContainsString("'{$hold}'", $exception->getMessage());
+            }
+        }
+    }
+
+    public function testWithoutAHoldTheRefundKeyIsNullInEveryState(): void
+    {
+        $intents = [
+            $this->xrpQuote(100.0, expiry: self::NOW + 480),
+            $this->xrpQuote(100.0, expiry: self::NOW - 1),
+            $this->xrpQuote(100.0)->withFulfillment('H', 10.0),
+            $this->xrpQuote(100.0)->withFulfillment('H', 100.0),
+            $this->usdcQuote('39.00')->withFulfillment('H', ['currency' => self::USDC['currency'], 'issuer' => 'rSomebodyElse', 'value' => '39']),
+        ];
+
+        foreach ($intents as $intent) {
+            $payload = $this->derive($intent)->toArray();
+            self::assertArrayHasKey('refund', $payload);
+            self::assertNull($payload['refund'], $payload['state']);
+            self::assertNotSame('refund', $payload['state']);
         }
     }
 
@@ -251,7 +345,9 @@ final class PaymentStatusTest extends TestCase
 
         self::assertSame(array_keys($xrp), array_keys($usdc));
         self::assertSame('schema_version', array_key_first($xrp));
+        self::assertSame(2, PaymentStatus::SCHEMA_VERSION);
         self::assertSame(PaymentStatus::SCHEMA_VERSION, $xrp['schema_version']);
+        self::assertSame(['schema_version', 'state', 'base_asset', 'amount_requested', 'amount_paid', 'shortfall', 'seconds_left', 'refund'], array_keys($xrp));
     }
 
     /**
@@ -282,9 +378,9 @@ final class PaymentStatusTest extends TestCase
         }
     }
 
-    private function derive(PaymentIntent $intent, ?SettlementPolicy $policy = null): PaymentStatus
+    private function derive(PaymentIntent $intent, ?SettlementPolicy $policy = null, ?string $hold = null): PaymentStatus
     {
-        return PaymentStatus::fromIntent($intent, $policy ?? $this->policy, self::NOW);
+        return PaymentStatus::fromIntent($intent, $policy ?? $this->policy, self::NOW, $hold);
     }
 
     private function xrpQuote(float $requested, ?int $expiry = self::NOW + 900): PaymentIntent
