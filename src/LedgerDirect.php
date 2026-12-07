@@ -293,9 +293,13 @@ final class LedgerDirect
     /**
      * The status payload for an intent, judged by this root's policy and
      * clock — what a status endpoint serializes.
+     *
+     * @param string|null $refundHold whether a refund holds the order, as
+     *     refundService()->holdOn() tells it; an adapter with refunds passes
+     *     it to every status it answers (INVARIANTS.md, "Payment status")
      */
-    public function paymentStatus(PaymentIntent $intent): PaymentStatus
+    public function paymentStatus(PaymentIntent $intent, ?string $refundHold = null): PaymentStatus
     {
-        return PaymentStatus::fromIntent($intent, $this->settlementPolicy(), $this->clock->now()->getTimestamp());
+        return PaymentStatus::fromIntent($intent, $this->settlementPolicy(), $this->clock->now()->getTimestamp(), $refundHold);
     }
 }

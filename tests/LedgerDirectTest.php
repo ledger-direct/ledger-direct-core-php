@@ -92,6 +92,16 @@ final class LedgerDirectTest extends TestCase
         self::assertSame(PaymentStatus::EXPIRED, $core->paymentStatus($intent)->state());
     }
 
+    public function testPaymentStatusTakesTheRefundHoldItIsGiven(): void
+    {
+        $core = $this->create(clock: new FrozenClock(1_700_000_000));
+        $intent = $this->xrpQuote(100.0, expiry: 1_700_000_480);
+
+        self::assertSame(PaymentStatus::WAITING, $core->paymentStatus($intent)->state());
+        self::assertSame(PaymentStatus::REFUND, $core->paymentStatus($intent, PaymentStatus::HOLD_OPEN)->state());
+        self::assertSame('executed', $core->paymentStatus($intent, PaymentStatus::HOLD_EXECUTED)->toArray()['refund']);
+    }
+
     public function testTheQuoteExpiryComesFromTheInjectedClock(): void
     {
         $client = new FakeHttpClient();

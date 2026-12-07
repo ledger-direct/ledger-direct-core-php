@@ -118,6 +118,21 @@ final class RefundTest extends TestCase
                 'XRPL',
             ],
             'executed with a booking claim' => [static fn (): Refund => self::executed(self::refund())->withBookingClaim(900), 'XRPL'],
+            'executed, with a payment after it' => [
+                static fn (): Refund => self::executed(self::refund())->withFinding(new RefundFinding(
+                    code: RefundFinding::PAYMENT_AFTER_REFUND,
+                    hash: self::hash('again'),
+                    ledgerIndex: 22_475_100,
+                    account: self::CUSTOMER,
+                    destination: self::MERCHANT,
+                    destinationTag: 31337,
+                    delivered: LedgerAmount::issued(self::RLUSD, self::ISSUER, '5'),
+                    result: 'tesSUCCESS',
+                    transactionType: 'Payment',
+                    recordedAt: 600,
+                )),
+                'XRPL',
+            ],
         ];
     }
 

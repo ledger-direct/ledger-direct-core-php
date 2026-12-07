@@ -44,6 +44,7 @@ $core = LedgerDirect::create(
 $core->paymentIntentService()->quoteForOrder($total, 'EUR', 'XRP');
 $core->syncThrottle()?->syncIfDue($core->syncService(), $account, $network);
 $core->paymentStatus($intent)->toArray();
+// With a refund repository: $core->paymentStatus($intent, $core->refundService()->holdOn($intent, $orderReference))
 ```
 
 Services are built lazily and memoised. This is the object a Laravel service provider binds and

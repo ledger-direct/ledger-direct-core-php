@@ -101,7 +101,7 @@ Evidence: order numbers; all hashes; both `wrong_asset` payloads verbatim.
 
 ## PS-05 — Settled
 
-*Contract: state `settled`, the only terminal state; "the amount the page asks for settles".*
+*Contract: state `settled`, terminal (the other terminal state, `refund`, is the refund cases'); "the amount the page asks for settles".*
 
 1. Place a **small** order (around 1.00 in shop currency: rounding errors only exceed the
    tolerance on small amounts) in the native asset.

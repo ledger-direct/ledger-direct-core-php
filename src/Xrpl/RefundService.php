@@ -8,6 +8,7 @@ use Brick\Math\BigDecimal;
 use Hardcastle\LedgerDirect\Core\ChainCatalog;
 use Hardcastle\LedgerDirect\Core\Clock\SystemClock;
 use Hardcastle\LedgerDirect\Core\Payment\PaymentIntent;
+use Hardcastle\LedgerDirect\Core\Payment\PaymentStatus;
 use Hardcastle\LedgerDirect\Core\Payment\PaymentUri;
 use Hardcastle\LedgerDirect\Core\Port\RefundRepositoryInterface;
 use Hardcastle\LedgerDirect\Core\Port\XrplTransactionRepositoryInterface;
@@ -16,6 +17,7 @@ use Hardcastle\LedgerDirect\Core\Refund\ReceivedPayment;
 use Hardcastle\LedgerDirect\Core\Refund\Refund;
 use Hardcastle\LedgerDirect\Core\Refund\RefundAmount;
 use Hardcastle\LedgerDirect\Core\Refund\RefundCancellation;
+use Hardcastle\LedgerDirect\Core\Refund\RefundChange;
 use Hardcastle\LedgerDirect\Core\Refund\RefundDestination;
 use Hardcastle\LedgerDirect\Core\Refund\RefundNotice;
 use Hardcastle\LedgerDirect\Core\Refund\RefundPreview;
@@ -74,6 +76,8 @@ final class RefundService
 
     private readonly RefundReconciler $reconciler;
 
+    private readonly PaymentsAfterRefund $paymentsAfterRefund;
+
     /**
      * @param string $chain 'XRPL' or 'XAHAU', as the client and the repositories it is given
      * @param string|null $referenceKey a secret of the installation. With it a refund's
@@ -102,6 +106,67 @@ final class RefundService
         $this->destinationCheck = new RefundDestinationCheck($client);
         $this->clock = $clock ?? new SystemClock();
         $this->reconciler = $reconciler ?? new RefundReconciler($client, $refunds, $logger, $this->clock, null, $chain);
+        $this->paymentsAfterRefund = new PaymentsAfterRefund($transactions, $refunds, $logger);
+    }
+
+    /**
+     * The refund that holds the order filed under $platformReference: a refund of the order's
+     * money on the intent's network that is not cancelled. An open one if there is one, else the
+     * newest executed one; null when none holds it. Returns hold nothing.
+     *
+     * While one holds the order, no payment makes it paid by itself and its status is `refund`
+     * (INVARIANTS.md, "Refund" and "Payment status"). A refund table that cannot be read throws;
+     * what that means for the order is the adapter's to decide.
+     */
+    public function holding(PaymentIntent $intent, string $platformReference): ?Refund
+    {
+        $this->assertChain($intent);
+
+        $executed = null;
+        foreach ($this->refunds->findByPlatformReference($platformReference) as $refund) {
+            if ($refund->network !== $intent->network || $refund->purpose !== Refund::PURPOSE_ORDER_REFUND || $refund->isCancelled()) {
+                continue;
+            }
+
+            if ($refund->isAwaitingExecution()) {
+                return $refund;
+            }
+
+            // Oldest first, so the last one seen is the newest.
+            $executed = $refund;
+        }
+
+        return $executed;
+    }
+
+    /**
+     * holding() as the payment status takes it: PaymentStatus::HOLD_OPEN, HOLD_EXECUTED or null.
+     */
+    public function holdOn(PaymentIntent $intent, string $platformReference): ?string
+    {
+        $refund = $this->holding($intent, $platformReference);
+
+        return match (true) {
+            $refund === null => null,
+            $refund->isAwaitingExecution() => PaymentStatus::HOLD_OPEN,
+            default => PaymentStatus::HOLD_EXECUTED,
+        };
+    }
+
+    /**
+     * Records every payment on the order that arrived after a refund of its money was created as
+     * a finding `payment_after_refund` on that refund, once, while the refund is followed up.
+     * Reads the database only: the adapter syncs the intent's receiving account first. The
+     * caller reports every finding it gets back, as it does the reconciler's.
+     *
+     * @return list<RefundChange> the findings added by this look
+     */
+    public function lookForPaymentsAfter(PaymentIntent $intent, string $platformReference): array
+    {
+        $this->assertChain($intent);
+        $now = $this->now();
+
+        return $this->paymentsAfterRefund->lookFor($intent, $platformReference, $now, $now - RefundReconciler::GRACE_SECONDS);
     }
 
     /**
