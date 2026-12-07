@@ -150,6 +150,19 @@ final class PaymentsAfterRefundTest extends TestCase
         self::assertSame([self::hash('LATER')], array_column($this->stored($newer)->findings, 'hash'));
     }
 
+    public function testOfTwoRefundsCreatedInTheSameLedgerTheLaterOneCarriesIt(): void
+    {
+        $this->received('SOURCE', '40000000', ledgerIndex: 100);
+        $first = $this->refund(createdLedger: 250);
+        $second = $this->refund(createdLedger: 250);
+        $this->received('LATER', '2000000', ledgerIndex: 500);
+
+        $this->look();
+
+        self::assertSame([], $this->stored($first)->findings);
+        self::assertSame([self::hash('LATER')], array_column($this->stored($second)->findings, 'hash'));
+    }
+
     public function testACancelledRefundCarriesNothingAndTheOlderOneThatIsNotCarriesIt(): void
     {
         $this->received('SOURCE', '40000000', ledgerIndex: 100);

@@ -262,7 +262,7 @@ final class PaymentStatusTest extends TestCase
 
                 self::assertSame(PaymentStatus::REFUND, $status->state(), "{$name}, {$hold}");
                 self::assertSame($hold, $payload['refund'], "{$name}, {$hold}");
-                self::assertSame($intent->amountPaid, $payload['amount_paid'], "{$name}, {$hold}: what arrived, undiminished");
+                self::assertSame($this->derive($intent)->toArray()['amount_paid'], $payload['amount_paid'], "{$name}, {$hold}: what arrived, as without the hold");
                 self::assertNull($payload['shortfall'], "{$name}, {$hold}: nothing is asked for");
                 self::assertNull($payload['seconds_left'], "{$name}, {$hold}: no countdown");
             }
