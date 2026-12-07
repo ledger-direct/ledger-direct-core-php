@@ -133,7 +133,40 @@ final class PaymentsAfterRefundTest extends TestCase
         self::assertSame([], $this->stored($refund)->findings);
     }
 
+    /*
+     * Which transactions count. A readable amount above zero counts whatever the type, as the
+     * payment sync counts it. Without a readable amount, only a type that delivers to its
+     * Destination counts: Payment, Remit, and a row without a type, read as a Payment. Anything
+     * else that names the account as its Destination delivered nothing.
+     */
+
+    public function testADeliveredAmountIsAFindingWhateverTheTransactionType(): void
+    {
+        $this->received('SOURCE', '40000000', ledgerIndex: 100);
+        $this->refund(createdLedger: 250);
+        $this->store('DELETED', ['TransactionResult' => 'tesSUCCESS', 'delivered_amount' => '5000000'], ledgerIndex: 300, tx: ['TransactionType' => 'AccountDelete']);
+
+        $changes = $this->look();
+
+        self::assertCount(1, $changes);
+        self::assertEquals(LedgerAmount::native('5'), $changes[0]->finding?->delivered);
+        self::assertSame('AccountDelete', $changes[0]->finding?->transactionType);
+    }
+
     public function testAPaymentWhoseAmountCannotBeReadIsStillReported(): void
+    {
+        $this->received('SOURCE', '40000000', ledgerIndex: 100);
+        $this->refund(createdLedger: 250);
+        $this->store('UNAVAILABLE', ['TransactionResult' => 'tesSUCCESS', 'delivered_amount' => 'unavailable'], ledgerIndex: 300, tx: ['TransactionType' => 'Payment']);
+
+        $changes = $this->look();
+
+        self::assertCount(1, $changes);
+        self::assertNull($changes[0]->finding?->delivered);
+        self::assertSame('Payment', $changes[0]->finding?->transactionType);
+    }
+
+    public function testARemitWithoutADeliveredAmountIsStillReported(): void
     {
         $this->received('SOURCE', '40000000', ledgerIndex: 100);
         $this->refund(createdLedger: 250);
@@ -144,6 +177,33 @@ final class PaymentsAfterRefundTest extends TestCase
         self::assertCount(1, $changes);
         self::assertNull($changes[0]->finding?->delivered);
         self::assertSame('Remit', $changes[0]->finding?->transactionType);
+    }
+
+    public function testARowWithoutATypeOrAmountIsReadAsAPayment(): void
+    {
+        $this->received('SOURCE', '40000000', ledgerIndex: 100);
+        $this->refund(createdLedger: 250);
+        $this->store('UNTYPED', ['TransactionResult' => 'tesSUCCESS'], ledgerIndex: 300);
+
+        $changes = $this->look();
+
+        self::assertCount(1, $changes);
+        self::assertNull($changes[0]->finding?->delivered);
+        self::assertSame('Payment', $changes[0]->finding?->transactionType);
+    }
+
+    public function testATransactionThatDeliveredNothingIsNone(): void
+    {
+        $this->received('SOURCE', '40000000', ledgerIndex: 100);
+        $refund = $this->refund(createdLedger: 250);
+        $this->store('ESCROW', ['TransactionResult' => 'tesSUCCESS'], ledgerIndex: 300, tx: ['TransactionType' => 'EscrowCreate']);
+        $this->store('CHECK', ['TransactionResult' => 'tesSUCCESS'], ledgerIndex: 301, tx: ['TransactionType' => 'CheckCreate']);
+        $this->store('CHANNEL', ['TransactionResult' => 'tesSUCCESS'], ledgerIndex: 302, tx: ['TransactionType' => 'PaymentChannelCreate']);
+        $this->store('OFFER', ['TransactionResult' => 'tesSUCCESS'], ledgerIndex: 303, tx: ['TransactionType' => 'NFTokenCreateOffer']);
+        $this->store('ESCROW_UNREADABLE', ['TransactionResult' => 'tesSUCCESS', 'delivered_amount' => 'unavailable'], ledgerIndex: 304, tx: ['TransactionType' => 'EscrowCreate']);
+
+        self::assertSame([], $this->look());
+        self::assertSame([], $this->stored($refund)->findings);
     }
 
     public function testTheNewestRefundCreatedBeforeThePaymentCarriesIt(): void

@@ -11,7 +11,8 @@ required extensions.
 The contract this package guarantees — metadata field shapes, conversion/rounding rules, the
 settlement decision, the payment-status payload, the stablecoin registry, the oracle set, table
 naming — is defined in
-[`INVARIANTS.md`](INVARIANTS.md) and is not to be changed without a semver-major bump.
+[`INVARIANTS.md`](INVARIANTS.md) and is not to be changed without a semver-major bump (LD-0017;
+before 1.0, the next minor version, which a caret constraint such as `^0.13` does not take).
 
 ## Naming across languages
 

@@ -27,6 +27,12 @@ final class PaymentsAfterRefund
     /** How often a finding is written again when another process changed the refund in between. */
     private const MAX_ATTEMPTS = 3;
 
+    /**
+     * The types that deliver to their Destination, so money arrived even when the row says
+     * nothing readable about how much. A row without a type is read as a Payment.
+     */
+    private const DELIVERING_TYPES = ['Payment', 'Remit'];
+
     public function __construct(
         private readonly XrplTransactionRepositoryInterface $transactions,
         private readonly RefundRepositoryInterface $refunds,
@@ -73,9 +79,14 @@ final class PaymentsAfterRefund
                 continue;
             }
 
-            $finding = $this->finding($transaction, $ledgerIndex, $now);
-            // A zero is no payment (INVARIANTS.md, "Settlement"); an amount that cannot be read is one.
-            if ($finding === null || ($finding->delivered !== null && BigDecimal::of($finding->delivered->value)->isZero())) {
+            $delivered = $this->delivered($transaction);
+            $type = self::type($transaction);
+            if (!self::isPayment($delivered, $type)) {
+                continue;
+            }
+
+            $finding = $this->finding($transaction, $ledgerIndex, $delivered, $type, $now);
+            if ($finding === null) {
                 continue;
             }
 
@@ -112,7 +123,29 @@ final class PaymentsAfterRefund
         return $refund->isAwaitingExecution() || ($refund->closedAt !== null && $refund->closedAt >= $closedSince);
     }
 
-    private function finding(XrplTransaction $transaction, int $ledgerIndex, int $now): ?RefundFinding
+    /**
+     * Whether money arrived. A readable amount decides, whatever the type, as in the payment
+     * sync; a zero is no payment (INVARIANTS.md, "Settlement"). Without one, only a type that
+     * delivers to its Destination did: an EscrowCreate or a CheckCreate names the account too,
+     * and delivered nothing.
+     */
+    private static function isPayment(?LedgerAmount $delivered, string $type): bool
+    {
+        if ($delivered !== null) {
+            return !BigDecimal::of($delivered->value)->isZero();
+        }
+
+        return in_array($type, self::DELIVERING_TYPES, true);
+    }
+
+    private static function type(XrplTransaction $transaction): string
+    {
+        $type = $transaction->tx['TransactionType'] ?? null;
+
+        return is_string($type) ? $type : 'Payment';
+    }
+
+    private function finding(XrplTransaction $transaction, int $ledgerIndex, ?LedgerAmount $delivered, string $type, int $now): ?RefundFinding
     {
         try {
             return new RefundFinding(
@@ -122,9 +155,9 @@ final class PaymentsAfterRefund
                 account: $transaction->account,
                 destination: $transaction->destination,
                 destinationTag: $transaction->destinationTag,
-                delivered: $this->delivered($transaction),
+                delivered: $delivered,
                 result: LedgerTransaction::RESULT_SUCCESS,
-                transactionType: is_string($transaction->tx['TransactionType'] ?? null) ? $transaction->tx['TransactionType'] : 'Payment',
+                transactionType: $type,
                 recordedAt: $now,
             );
         } catch (InvalidArgumentException $exception) {
@@ -138,8 +171,8 @@ final class PaymentsAfterRefund
     }
 
     /**
-     * What arrived; null when the row says nothing readable about it. Such a payment is still
-     * reported: that it arrived is what the merchant has to know.
+     * What arrived; null when the row says nothing readable about it. A payment without one is
+     * still reported: that it arrived is what the merchant has to know.
      */
     private function delivered(XrplTransaction $transaction): ?LedgerAmount
     {

@@ -9,7 +9,8 @@ Shopware repo `ledger-direct-shopware6`; this document ports its **fixed** logic
 parsing, no `RippleOracle`, catches logged via PSR-3, `hash`-unique index, `ledger_direct_*` table
 names).
 
-Breaking this contract is a semver-major change (see `CLAUDE.md`, section 2).
+Breaking this contract is a semver-major change (LD-0017). Before 1.0 a breaking change takes the
+next minor version, which a caret constraint such as `^0.13` does not take.
 
 The services this contract describes are wired through one composition root,
 `Core\LedgerDirect::create()`: every port in once, every service out, each built lazily and
@@ -596,8 +597,10 @@ to the list of received payments:
 
 - every stored, successful transaction on the intent's account and tag, on the intent's network,
   **in any asset**, in a ledger after the one the refund was created in (`created_ledger`; the
-  same ledger is before). A delivered zero is no payment (see "Settlement"); a delivered amount
-  that cannot be read is one, with `delivered` null;
+  same ledger is before) that delivered money: a readable amount above zero, whatever the type,
+  as the payment sync counts it, or no readable amount on a `Payment`, a `Remit` or a row without
+  a type (then `delivered` is null). A delivered zero is no payment (see "Settlement"), and an
+  `EscrowCreate`, `CheckCreate` or any other type that delivered nothing is none;
 - on the **newest** non-cancelled `order_refund` under the platform reference that was created
   before that ledger. Returns and cancelled refunds carry none; a payment between two refunds
   belongs to the older one;
