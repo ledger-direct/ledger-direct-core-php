@@ -176,6 +176,46 @@ final class FindingHandOverTest extends TestCase
     }
 
     /**
+     * A pass can store a finding on a refund it no longer looks after: a payment that names an
+     * old refund by its reference. The pass that stored the finding hands it over.
+     */
+    public function testAFindingOnARefundThePassNoLongerLooksAfterIsHandedOverByThePassThatStoredIt(): void
+    {
+        $old = $this->refund(tag: 4711);
+        $current = $this->stored($old);
+        $closedAt = self::NOW - RefundReconciler::GRACE_SECONDS - 60;
+        self::assertTrue($this->refunds->update($current->executed(self::hash('execution'), 1005, $closedAt, self::MERCHANT, $current->amount, Refund::MATCHED_BY_KEY, $closedAt), $current->version));
+        // An open refund of the same account: the account is read.
+        $this->refund(tag: 4712);
+        $this->history(self::MERCHANT, [self::payment('naming the old one', 1010, tag: 4711, invoiceId: $old->reference)]);
+
+        $result = $this->reconciler()->reconcile(self::MERCHANT, 'testnet');
+
+        self::assertSame([$old->id], array_map(static fn (RefundChange $change): string => $change->after->id, $result->findings));
+        self::assertSame([], $this->stored($old)->pendingFindings());
+    }
+
+    /**
+     * The executed refunds are read once more after the hand-over. When that read fails the
+     * result still reaches the platform, with each refund as the pass last stored it.
+     */
+    public function testAnExecutedRefundThatCannotBeReadAgainComesAsThePassStoredIt(): void
+    {
+        $refund = $this->refund(tag: 4711);
+        $this->history(self::MERCHANT, [
+            self::payment('paid', 1010, tag: 4711, drops: '41000000'),
+            self::payment('paid again', 1020, tag: 4711, drops: '41000000'),
+        ]);
+        $unreadable = new FailingRefundRepository($this->refunds, static fn (): bool => false, findFails: true);
+
+        $result = $this->reconciler($unreadable)->reconcile(self::MERCHANT, 'testnet');
+
+        self::assertEquals([$this->stored($refund)], $result->executed);
+        self::assertSame([self::hash('paid again')], self::hashes($result->findings));
+        self::assertContains('LedgerDirect: an executed refund could not be read again after the pass', array_column($this->logger->records(), 'message'));
+    }
+
+    /**
      * Another look hands the finding over first: this look's mark is refused, it reads again,
      * finds nothing waiting, and returns nothing.
      */
@@ -196,6 +236,31 @@ final class FindingHandOverTest extends TestCase
 
         self::assertSame([], $this->payments($rival));
         self::assertSame([], $this->stored($refund)->pendingFindings(), 'handed over by the other look');
+    }
+
+    /**
+     * Another look hands this look's finding over and stores one of its own: this look returns
+     * the other one, which it marked, and not its own, which it did not.
+     */
+    public function testALookReturnsOnlyWhatItsOwnMarkHandedOver(): void
+    {
+        $refund = $this->refund();
+        $this->received('AGAIN', 1010);
+        $inner = $this->refunds;
+        $rival = $this->failing(static function (Refund $refund, int $update, bool $handOver) use ($inner): bool {
+            if ($handOver && $update === 2) {
+                $current = $inner->find($refund->id);
+                self::assertNotNull($current);
+                $handedOver = $current->withFindingsHandedOver();
+                self::assertTrue($inner->update($handedOver, $current->version));
+                self::assertTrue($inner->update($handedOver->withFinding(self::waiting('THEIRS')), $handedOver->version));
+            }
+
+            return false;
+        });
+
+        self::assertSame([self::hash('THEIRS')], self::hashes($this->payments($rival)));
+        self::assertSame([], $this->stored($refund)->pendingFindings());
     }
 
     /**
@@ -449,15 +514,23 @@ final class FindingHandOverTest extends TestCase
     }
 
     /**
-     * A payment of 40 from the paying account to the customer, as an entry of `account_tx`.
+     * A payment from the paying account to the customer, 40 unless said otherwise, as an entry
+     * of `account_tx`.
      *
      * @return array<string, mixed>
      */
-    private static function payment(string $name, int $ledgerIndex, ?int $tag = null, string $from = self::MERCHANT, string $result = 'tesSUCCESS'): array
-    {
+    private static function payment(
+        string $name,
+        int $ledgerIndex,
+        ?int $tag = null,
+        string $from = self::MERCHANT,
+        string $result = 'tesSUCCESS',
+        ?string $invoiceId = null,
+        string $drops = '40000000',
+    ): array {
         $tx = [
             'Account' => $from,
-            'Amount' => '40000000',
+            'Amount' => $drops,
             'Destination' => self::CUSTOMER,
             'Flags' => 0,
             'TransactionType' => 'Payment',
@@ -468,13 +541,34 @@ final class FindingHandOverTest extends TestCase
         if ($tag !== null) {
             $tx['DestinationTag'] = $tag;
         }
+        if ($invoiceId !== null) {
+            $tx['InvoiceID'] = $invoiceId;
+        }
 
         $meta = ['TransactionResult' => $result];
         if ($result === 'tesSUCCESS') {
-            $meta['delivered_amount'] = '40000000';
+            $meta['delivered_amount'] = $drops;
         }
 
         return ['meta' => $meta, 'tx' => $tx, 'validated' => true];
+    }
+
+    /** A finding another look stored and has not handed over. */
+    private static function waiting(string $name): RefundFinding
+    {
+        return new RefundFinding(
+            code: RefundFinding::FAILED_ATTEMPT,
+            hash: self::hash($name),
+            ledgerIndex: 1012,
+            account: self::MERCHANT,
+            destination: self::CUSTOMER,
+            destinationTag: null,
+            delivered: null,
+            result: 'tecDST_TAG_NEEDED',
+            transactionType: 'Payment',
+            recordedAt: self::NOW,
+            handedOver: false,
+        );
     }
 
     /**

@@ -22,10 +22,12 @@ final class FailingRefundRepository implements RefundRepositoryInterface
      * @param Closure(Refund, int, bool): bool $fails whether the update of this refund throws;
      *     gets the number of the update, from 1, and whether it is the one that hands the
      *     refund's findings over
+     * @param bool $findFails whether find() throws, every time
      */
     public function __construct(
         private readonly RefundRepositoryInterface $inner,
         private readonly Closure $fails,
+        private readonly bool $findFails = false,
     ) {
     }
 
@@ -48,6 +50,10 @@ final class FailingRefundRepository implements RefundRepositoryInterface
 
     public function find(string $id): ?Refund
     {
+        if ($this->findFails) {
+            throw new RuntimeException('The database went away.');
+        }
+
         return $this->inner->find($id);
     }
 

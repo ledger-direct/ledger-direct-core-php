@@ -36,14 +36,14 @@ final class PaymentsAfterRefund
      */
     private const DELIVERING_TYPES = ['Payment', 'Remit'];
 
-    private readonly FindingHandOver $handOver;
+    private readonly FindingHandOver $findingHandOver;
 
     public function __construct(
         private readonly XrplTransactionRepositoryInterface $transactions,
         private readonly RefundRepositoryInterface $refunds,
         private readonly LoggerInterface $logger,
     ) {
-        $this->handOver = new FindingHandOver($refunds, $logger);
+        $this->findingHandOver = new FindingHandOver($refunds, $logger);
     }
 
     /**
@@ -84,7 +84,7 @@ final class PaymentsAfterRefund
 
         $changes = $holding === [] ? [] : $this->storeFindings($intent, $holding, $now, $closedSince);
 
-        return $this->handOver->handOver($changes, $followedUp);
+        return $this->findingHandOver->handOver($changes, $followedUp);
     }
 
     /**

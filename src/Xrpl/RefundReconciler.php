@@ -87,7 +87,7 @@ final class RefundReconciler implements LedgerSyncInterface
 
     private readonly RefundMatcher $matcher;
 
-    private readonly FindingHandOver $handOver;
+    private readonly FindingHandOver $findingHandOver;
 
     /**
      * @param CacheInterface|null $cache remembers per account how far the ledger has been read
@@ -104,7 +104,7 @@ final class RefundReconciler implements LedgerSyncInterface
     ) {
         $this->clock = $clock ?? new SystemClock();
         $this->matcher = new RefundMatcher();
-        $this->handOver = new FindingHandOver($refunds, $logger);
+        $this->findingHandOver = new FindingHandOver($refunds, $logger);
     }
 
     /**
@@ -199,7 +199,7 @@ final class RefundReconciler implements LedgerSyncInterface
      */
     public function handOver(ReconcilePass $pass): ReconcileResult
     {
-        $findings = $this->handOver->handOver($pass->stored, $pass->watched);
+        $findings = $this->findingHandOver->handOver($pass->stored, $pass->watched);
 
         // The newest version this pass knows of each refund: a later transaction of the same
         // pass may have added a finding to a refund an earlier one executed, and the hand-over
