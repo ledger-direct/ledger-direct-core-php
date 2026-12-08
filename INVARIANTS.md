@@ -650,10 +650,11 @@ that fails in between, or a process that ends, must not lose those stored before
   `payment_after_refund` can come with a pass of the reconciler and a `failed_attempt` with a look
   for payments. Both end in the one place of the platform that reports them (LD-0092).
 - A failure while a look stores is thrown, as before, and what it stored until then waits. Handing
-  over throws nothing: a refund whose mark cannot be written keeps its findings waiting, the
-  failure is logged, and the other refunds are handed over.
+  over throws nothing, not even when the logger does: a refund whose mark cannot be written keeps
+  its findings waiting, the failure is logged, and the other refunds are handed over.
 - Nothing is handed over that could not reach the platform. `RefundReconciler::sync()` returns
-  nothing, so it hands nothing over: what it stores comes with the next look on the refund. `reconcileWatched()` reads every account before it hands anything over, and
+  nothing, so it hands nothing over: what it stores comes with the next look on the refund.
+  `reconcileWatched()` reads every account before it hands anything over, and
   `RefundService::cancel()` stores the cancellation first: a failure in a later step does not take
   findings with it that were handed over already.
 - What a look returns (`RefundChange`): the findings it stored, in the order it stored them, then

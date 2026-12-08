@@ -9,6 +9,7 @@ use Hardcastle\LedgerDirect\Core\Refund\Refund;
 use Hardcastle\LedgerDirect\Core\Refund\RefundChange;
 use Hardcastle\LedgerDirect\Core\Refund\RefundFinding;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 use Throwable;
 
 /**
@@ -21,8 +22,8 @@ use Throwable;
  * exactly the findings that write turned are returned. A finding another look marked in between
  * is that look's to return.
  *
- * Never throws. A refund whose mark cannot be stored keeps its findings waiting, the failure is
- * logged, and the next look on the refund hands them over.
+ * Never throws, not even when the logger does. A refund whose mark cannot be stored keeps its
+ * findings waiting, the failure is logged, and the next look on the refund hands them over.
  *
  * @internal used by RefundReconciler and PaymentsAfterRefund
  */
@@ -87,7 +88,7 @@ final class FindingHandOver
                 }
 
                 $changes[] = new RefundChange($read, $after, $finding->asHandedOver());
-                $this->logger->info('LedgerDirect: a refund finding of an earlier look is handed over now', [
+                $this->log(LogLevel::INFO, 'LedgerDirect: a refund finding of an earlier look is handed over now', [
                     'refund' => $id,
                     'finding' => $finding->code,
                     'hash' => $finding->hash,
@@ -121,7 +122,7 @@ final class FindingHandOver
 
                 $current = $this->refunds->find($refund->id);
             } catch (Throwable $exception) {
-                $this->logger->warning('LedgerDirect: refund findings could not be handed over, the next look hands them over', [
+                $this->log(LogLevel::WARNING, 'LedgerDirect: refund findings could not be handed over, the next look hands them over', [
                     'refund' => $refund->id,
                     'exception' => $exception->getMessage(),
                 ]);
@@ -134,11 +135,26 @@ final class FindingHandOver
             }
         }
 
-        $this->logger->warning('LedgerDirect: refund findings could not be handed over, the refund kept changing; the next look hands them over', [
+        $this->log(LogLevel::WARNING, 'LedgerDirect: refund findings could not be handed over, the refund kept changing; the next look hands them over', [
             'refund' => $refund->id,
         ]);
 
         return null;
+    }
+
+    /**
+     * Logs, and throws nothing: the marks of other refunds may be stored already, and a logger
+     * that fails must not take the findings they hand over with it.
+     *
+     * @param array<string, mixed> $context
+     */
+    private function log(string $level, string $message, array $context): void
+    {
+        try {
+            $this->logger->log($level, $message, $context);
+        } catch (Throwable) {
+            // The findings count for more than the line.
+        }
     }
 
     private static function waiting(Refund $refund, string $hash): ?RefundFinding

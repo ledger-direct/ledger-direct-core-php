@@ -361,17 +361,21 @@ final class RefundReconciler implements LedgerSyncInterface
     /**
      * An executed refund as it is stored at the end of the pass; as the pass last stored it
      * when it cannot be read again: the result must reach the platform, its findings are handed
-     * over already.
+     * over already. Throws nothing, not even when the logger does.
      */
     private function asStored(Refund $refund): Refund
     {
         try {
             return $this->refunds->find($refund->id) ?? $refund;
         } catch (Throwable $exception) {
-            $this->logger->warning('LedgerDirect: an executed refund could not be read again after the pass', [
-                'refund' => $refund->id,
-                'exception' => $exception->getMessage(),
-            ]);
+            try {
+                $this->logger->warning('LedgerDirect: an executed refund could not be read again after the pass', [
+                    'refund' => $refund->id,
+                    'exception' => $exception->getMessage(),
+                ]);
+            } catch (Throwable) {
+                // The result counts for more than the line.
+            }
 
             return $refund;
         }

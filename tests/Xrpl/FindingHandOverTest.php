@@ -23,7 +23,10 @@ use Hardcastle\LedgerDirect\Core\Xrpl\RefundReconciler;
 use Hardcastle\LedgerDirect\Core\Xrpl\XrplClient;
 use Hardcastle\LedgerDirect\Core\Xrpl\XrplTransaction;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
+use Psr\Log\LoggerInterface;
 use RuntimeException;
+use Stringable;
 
 /**
  * Every finding a look stores reaches the platform once: by that look, or, when it failed on the
@@ -213,6 +216,44 @@ final class FindingHandOverTest extends TestCase
         self::assertEquals([$this->stored($refund)], $result->executed);
         self::assertSame([self::hash('paid again')], self::hashes($result->findings));
         self::assertContains('LedgerDirect: an executed refund could not be read again after the pass', array_column($this->logger->records(), 'message'));
+    }
+
+    /**
+     * A logger that fails while the findings are handed over — a log file that cannot be opened —
+     * takes none with it: the marks stored before are returned, the failed one stays waiting.
+     */
+    public function testALoggerThatFailsWhileALookHandsOverTakesNoFindingWithIt(): void
+    {
+        $older = $this->refund();
+        $newer = $this->refund(createdLedger: 1015);
+        $this->received('TO OLDER', 1010);
+        $this->received('TO NEWER', 1020);
+        self::assertSame([], $this->payments($this->failingHandOver()), 'stored, and left waiting');
+        $failing = $this->failing(static fn (Refund $refund, int $update, bool $handOver): bool => $handOver && $refund->id === $older->id);
+        $logger = self::loggerFailingOn(
+            'LedgerDirect: a refund finding of an earlier look is handed over now',
+            'LedgerDirect: refund findings could not be handed over, the next look hands them over',
+        );
+
+        self::assertSame([self::hash('TO NEWER')], self::hashes($this->payments($failing, $logger)));
+        self::assertSame([], $this->stored($newer)->pendingFindings());
+        self::assertCount(1, $this->stored($older)->pendingFindings());
+    }
+
+    public function testALoggerThatFailsAfterAPassHandedOverTakesNoResultWithIt(): void
+    {
+        $refund = $this->refund(tag: 4711);
+        $this->history(self::MERCHANT, [
+            self::payment('paid', 1010, tag: 4711, drops: '41000000'),
+            self::payment('paid again', 1020, tag: 4711, drops: '41000000'),
+        ]);
+        $unreadable = new FailingRefundRepository($this->refunds, static fn (): bool => false, findFails: true);
+        $logger = self::loggerFailingOn('LedgerDirect: an executed refund could not be read again after the pass');
+
+        $result = $this->reconciler($unreadable, $logger)->reconcile(self::MERCHANT, 'testnet');
+
+        self::assertEquals([$this->stored($refund)], $result->executed);
+        self::assertSame([self::hash('paid again')], self::hashes($result->findings));
     }
 
     /**
@@ -431,18 +472,18 @@ final class FindingHandOverTest extends TestCase
     /**
      * @return list<RefundChange>
      */
-    private function payments(?RefundRepositoryInterface $refunds = null): array
+    private function payments(?RefundRepositoryInterface $refunds = null, ?LoggerInterface $logger = null): array
     {
-        return (new PaymentsAfterRefund($this->transactions, $refunds ?? $this->refunds, $this->logger))
+        return (new PaymentsAfterRefund($this->transactions, $refunds ?? $this->refunds, $logger ?? $this->logger))
             ->lookFor(self::intent(), self::REFERENCE, self::NOW, self::NOW - RefundReconciler::GRACE_SECONDS);
     }
 
-    private function reconciler(?RefundRepositoryInterface $refunds = null): RefundReconciler
+    private function reconciler(?RefundRepositoryInterface $refunds = null, ?LoggerInterface $logger = null): RefundReconciler
     {
         return new RefundReconciler(
             new XrplClient($this->node, new HttpFactory(), new HttpFactory()),
             $refunds ?? $this->refunds,
-            $this->logger,
+            $logger ?? $this->logger,
             new FrozenClock(self::NOW),
         );
     }
@@ -551,6 +592,24 @@ final class FindingHandOverTest extends TestCase
         }
 
         return ['meta' => $meta, 'tx' => $tx, 'validated' => true];
+    }
+
+    /** A logger that throws on these lines, as one does whose log file cannot be opened. */
+    private static function loggerFailingOn(string ...$messages): LoggerInterface
+    {
+        return new class (array_values($messages)) extends AbstractLogger {
+            /** @param list<string> $messages */
+            public function __construct(private readonly array $messages)
+            {
+            }
+
+            public function log($level, string|Stringable $message, array $context = []): void
+            {
+                if (in_array((string) $message, $this->messages, true)) {
+                    throw new RuntimeException('The log file cannot be opened.');
+                }
+            }
+        };
     }
 
     /** A finding another look stored and has not handed over. */
