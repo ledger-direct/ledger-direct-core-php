@@ -101,6 +101,12 @@ final class RefundReconcilerTest extends TestCase
         self::assertSame(self::RLUSD, $stored?->findings[2]->delivered?->currency);
         self::assertSame('1', $stored?->findings[2]->delivered?->value, 'what arrived, not the 5 its Amount field says');
         self::assertCount(3, $result->findings);
+        self::assertSame(
+            array_column($stored?->findings ?? [], 'hash'),
+            array_map(static fn (RefundChange $change): ?string => $change->finding?->hash, $result->findings),
+            'handed over as they were stored, in that order',
+        );
+        self::assertStringNotContainsString('handed_over', (string) $this->refunds->storedRows()[0]['findings'], 'and stored as 0.14.0 stored them');
 
         self::assertSame(22475011, $this->accountTxCalls()[0]['ledger_index_min'], 'from the ledger the refund was created in');
     }

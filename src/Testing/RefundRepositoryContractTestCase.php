@@ -135,6 +135,20 @@ abstract class RefundRepositoryContractTestCase extends TestCase
             transactionType: 'Payment',
             recordedAt: 1_800_000_100,
         );
+        // A finding no look has handed over yet: the row has to keep that mark.
+        $waiting = new RefundFinding(
+            code: RefundFinding::DUPLICATE,
+            hash: self::hash('duplicate', 1),
+            ledgerIndex: 22_475_030,
+            account: self::MERCHANT,
+            destination: self::CUSTOMER,
+            destinationTag: 4294967295,
+            delivered: LedgerAmount::issued('524C555344000000000000000000000000000000', $issuer, '21.6'),
+            result: 'tesSUCCESS',
+            transactionType: 'Payment',
+            recordedAt: 1_800_000_500,
+            handedOver: false,
+        );
         $changed = $refund
             ->withFinding($finding)
             ->executed(
@@ -146,12 +160,14 @@ abstract class RefundRepositoryContractTestCase extends TestCase
                 matchedBy: Refund::MATCHED_BY_ATTACHED,
                 closedAt: 1_800_000_300,
             )
-            ->booked(1_800_000_400, 'booked, state unchanged');
+            ->booked(1_800_000_400, 'booked, state unchanged')
+            ->withFinding($waiting);
 
         self::assertTrue($repository->update($changed, $refund->version));
 
         $stored = $repository->find($refund->id);
         self::assertEquals($changed, $stored);
+        self::assertSame([$waiting->hash], array_column($stored?->pendingFindings() ?? [], 'hash'));
         self::assertSame([Refund::DEVIATION_OTHER_ACCOUNT, Refund::DEVIATION_AMOUNT], $stored?->deviations);
         self::assertSame(4294967295, $stored?->destination->tag);
     }

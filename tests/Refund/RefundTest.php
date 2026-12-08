@@ -551,6 +551,64 @@ final class RefundTest extends TestCase
     }
 
     /**
+     * A finding no look has handed over yet carries `handed_over` in the record, and only such a
+     * finding: one that is handed over is stored as 0.14.0 stored it.
+     */
+    public function testAWaitingFindingKeepsItsMarkThroughTheRow(): void
+    {
+        $refund = self::refund()
+            ->withFinding(self::finding())
+            ->withFinding(self::finding(RefundFinding::TAG_MISMATCH, 'other', handedOver: false));
+
+        $row = $refund->toRow();
+        $read = Refund::fromRow(array_map(static fn (string|int|null $value): ?string => $value === null ? null : (string) $value, $row), 'XRPL');
+
+        self::assertEquals($refund, $read);
+        self::assertSame([self::hash('other')], array_column($read->pendingFindings(), 'hash'));
+        $stored = json_decode((string) $row['findings'], true);
+        self::assertIsArray($stored);
+        self::assertArrayNotHasKey('handed_over', $stored[0]);
+        self::assertFalse($stored[1]['handed_over']);
+        self::assertSame(array_keys(self::finding()->toArray()), array_keys(array_diff_key($stored[1], ['handed_over' => true])), 'the ten keys of 0.14.0 besides');
+    }
+
+    public function testHandingOverMarksEveryWaitingFindingInOneChange(): void
+    {
+        $refund = self::refund()
+            ->withFinding(self::finding(handedOver: false))
+            ->withFinding(self::finding(RefundFinding::TAG_MISMATCH, 'other', handedOver: false));
+
+        $handedOver = $refund->withFindingsHandedOver();
+
+        self::assertSame($refund->version + 1, $handedOver->version);
+        self::assertSame([], $handedOver->pendingFindings());
+        self::assertEquals([self::finding(), self::finding(RefundFinding::TAG_MISMATCH, 'other')], $handedOver->findings, 'nothing else changes');
+        self::assertSame($handedOver, $handedOver->withFindingsHandedOver(), 'with nothing waiting, nothing changes');
+        self::assertStringNotContainsString('handed_over', (string) $handedOver->toRow()['findings']);
+    }
+
+    /**
+     * Rows as 0.14.0 stored them (`fixtures/rows-0.14.0.json`, written by its toRow() through
+     * InMemoryRefundRepository): their findings have no `handed_over`, read as handed over, and
+     * are written back unchanged.
+     */
+    public function testARowOf0140ReadsWithItsFindingsHandedOver(): void
+    {
+        $rows = json_decode((string) file_get_contents(__DIR__ . '/fixtures/rows-0.14.0.json'), true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($rows);
+        self::assertCount(2, $rows);
+
+        foreach ($rows as $row) {
+            $refund = Refund::fromRow($row, 'XRPL');
+
+            self::assertCount(2, $refund->findings);
+            self::assertSame([], $refund->pendingFindings());
+            self::assertSame($refund, $refund->withFindingsHandedOver());
+            self::assertSame($row, array_map(static fn (string|int|null $value): ?string => $value === null ? null : (string) $value, $refund->toRow()), 'written back as it was');
+        }
+    }
+
+    /**
      * @param callable(array<string, mixed>): array<string, mixed> $damage
      */
     #[DataProvider('damagedFindings')]
@@ -581,6 +639,8 @@ final class RefundTest extends TestCase
             'a currency without an issuer' => [$set('delivered', ['value' => '21.5', 'currency' => 'USD', 'issuer' => null])],
             'a negative ledger index' => [$set('ledger_index', -1)],
             'an unknown code' => [$set('code', 'odd')],
+            'a hand-over mark that is not a boolean' => [$set('handed_over', 'no')],
+            'a hand-over mark that is null' => [$set('handed_over', null)],
         ];
     }
 
@@ -649,7 +709,7 @@ final class RefundTest extends TestCase
         );
     }
 
-    private static function finding(string $code = RefundFinding::FAILED_ATTEMPT, string $hash = 'attempt'): RefundFinding
+    private static function finding(string $code = RefundFinding::FAILED_ATTEMPT, string $hash = 'attempt', bool $handedOver = true): RefundFinding
     {
         return new RefundFinding(
             code: $code,
@@ -662,6 +722,7 @@ final class RefundTest extends TestCase
             result: 'tecDST_TAG_NEEDED',
             transactionType: 'Payment',
             recordedAt: 150,
+            handedOver: $handedOver,
         );
     }
 

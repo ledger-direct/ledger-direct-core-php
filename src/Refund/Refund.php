@@ -357,6 +357,32 @@ final readonly class Refund
     }
 
     /**
+     * The findings no look has handed to the platform yet, in the order they were added.
+     *
+     * @return list<RefundFinding>
+     */
+    public function pendingFindings(): array
+    {
+        return array_values(array_filter($this->findings, static fn (RefundFinding $finding): bool => !$finding->handedOver));
+    }
+
+    /**
+     * Every finding handed over: what a look stores just before it returns them to the platform
+     * (INVARIANTS.md, "Refund", "Handing findings over"). The same instance comes back when none
+     * waits.
+     */
+    public function withFindingsHandedOver(): self
+    {
+        if ($this->pendingFindings() === []) {
+            return $this;
+        }
+
+        return $this->with([
+            'findings' => array_map(static fn (RefundFinding $finding): RefundFinding => $finding->asHandedOver(), $this->findings),
+        ]);
+    }
+
+    /**
      * One process takes the right to book the execution on the platform, until $until. The
      * repository's version check decides between two that try at once.
      */

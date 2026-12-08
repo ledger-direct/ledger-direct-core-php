@@ -220,6 +220,8 @@ final class RefundMatcher
             result: (string) $transaction->result,
             transactionType: $transaction->type,
             recordedAt: $now,
+            // Handed over by the reconciler once the pass has stored it.
+            handedOver: false,
         );
 
         $changes = [];

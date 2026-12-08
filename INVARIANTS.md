@@ -355,7 +355,10 @@ numbers and never a database ENUM:
 `asset_issuer` marks the native asset. `fromRow()` reads strictly: an unknown status, a damaged
 `findings` column or a missing column is refused, not half read. So is an unknown finding code: a
 record with a `payment_after_refund` finding (0.14.0) cannot be read by an older core, and a
-platform does not go back to one once such a finding is written.
+platform does not go back to one once such a finding is written. A finding that waits to be handed
+over carries one key more, `handed_over` (see "Handing findings over"): 0.14.0 reads it and ignores
+the key, and when it writes the record again the key is gone and the finding counts as handed over.
+Going back to 0.14.0 loses only such a pending hand-over.
 
 **Purpose** is decided by what the source payment is, not chosen freely
 (`Xrpl\ReceivedPayments`):
@@ -614,7 +617,49 @@ to the list of received payments:
 The look reads the database only. What it sees is what the payment sync stored, so the platform
 syncs the intent's receiving account before it looks, and before `create()` a refund, so that a
 payment that was on the ledger before the refund is not mistaken for one after it. The scheduled
-task looks for every order with a refund it follows up, and reports every new finding.
+task looks for every order with a refund it follows up, and reports every finding the look hands
+over.
+
+### Handing findings over
+
+Decision: LD-0054, LD-0092
+
+A platform reports every finding, as an administration notice and a log entry; the core's part is
+to hand each one over, once. A look stores its findings one refund at a time, and a repository
+that fails in between, or a process that ends, must not lose those stored before it.
+
+- A finding is stored **not handed over yet**: it carries `"handed_over": false` in the `findings`
+  column. When a look has stored all it found, it marks the findings waiting on the refunds it
+  looked at as handed over, one write per refund with the version check, and returns exactly those
+  its own write marked. Without the key a finding is handed over: every finding written by 0.14.0
+  or earlier is, and one that is handed over is stored exactly as 0.14.0 stored it.
+- **Every finding a look stores is handed over by that look, or by a later look on the same
+  refund while the refund is followed up** (open, or closed within
+  `RefundReconciler::GRACE_SECONDS`). After that it stays on the record, where the administration
+  shows it, and no look returns it.
+- **At most once.** A finding another look marked in between is that look's to return. A finding
+  is marked before the look returns it; a platform that fails to report what it got loses it, and
+  so does a process that ends between the mark and the return.
+- The refunds a look hands over from: the reconciler's pass, those it looks after for the account
+  and every refund it stored a change on; the look for payments after a refund, every refund filed
+  under the platform reference on the intent's network that is followed up, cancelled ones and
+  returns included. Every waiting finding there is handed over, whatever its code: a
+  `payment_after_refund` can come with a pass of the reconciler and a `failed_attempt` with a look
+  for payments. Both end in the one place of the platform that reports them (LD-0092).
+- A failure while a look stores is thrown, as before, and what it stored until then waits. Handing
+  over throws nothing: a refund whose mark cannot be written keeps its findings waiting, the
+  failure is logged, and the other refunds are handed over.
+- Nothing is handed over that could not reach the platform. `RefundReconciler::sync()` returns
+  nothing, so it hands nothing over: what it stores comes with the next `reconcile()` or
+  `reconcileWatched()`. `reconcileWatched()` reads every account before it hands anything over, and
+  `RefundService::cancel()` stores the cancellation first: a failure in a later step does not take
+  findings with it that were handed over already.
+- What a look returns (`RefundChange`): the findings it stored, in the order it stored them, then
+  those of earlier looks, refund by refund. `before` is the refund before the finding was stored;
+  for an earlier look's finding, the refund as this look read it, carrying the finding as waiting.
+  `after` is the refund as the mark stored it, every finding handed over. A look without a failure
+  returns the same findings in the same order as before, and writes once more per refund it added
+  findings to.
 
 ### Tables
 

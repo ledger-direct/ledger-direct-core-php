@@ -15,6 +15,12 @@ use InvalidArgumentException;
  * destination, and none on a refunded order, goes unnoticed (INVARIANTS.md, "Refund").
  *
  * The code is stable; an adapter maps it to a text. One finding per refund and transaction.
+ *
+ * A look stores a finding as not handed over yet and marks it handed over just before it returns
+ * it to the platform; a later look returns one that is still waiting (INVARIANTS.md, "Refund",
+ * "Handing findings over"). Stored, only a waiting finding carries the key `handed_over`
+ * (`false`); without the key a finding counts as handed over, as every finding an older core
+ * wrote does.
  */
 final readonly class RefundFinding
 {
@@ -68,6 +74,7 @@ final readonly class RefundFinding
      * @param LedgerAmount|null $delivered what it delivered; null when nothing or nothing readable
      * @param string $result the ledger's result code, `tesSUCCESS` or a `tec` code
      * @param int $recordedAt Unix time the core noticed it
+     * @param bool $handedOver false while no look has returned it to the platform yet
      */
     public function __construct(
         public string $code,
@@ -80,6 +87,7 @@ final readonly class RefundFinding
         public string $result,
         public string $transactionType,
         public int $recordedAt,
+        public bool $handedOver = true,
     ) {
         if (!in_array($code, self::CODES, true)) {
             throw new InvalidArgumentException("Unknown refund finding '{$code}'.");
@@ -99,11 +107,37 @@ final readonly class RefundFinding
     }
 
     /**
+     * The same finding, handed over. The same instance comes back when it is already.
+     */
+    public function asHandedOver(): self
+    {
+        if ($this->handedOver) {
+            return $this;
+        }
+
+        return new self(
+            code: $this->code,
+            hash: $this->hash,
+            ledgerIndex: $this->ledgerIndex,
+            account: $this->account,
+            destination: $this->destination,
+            destinationTag: $this->destinationTag,
+            delivered: $this->delivered,
+            result: $this->result,
+            transactionType: $this->transactionType,
+            recordedAt: $this->recordedAt,
+        );
+    }
+
+    /**
+     * The ten keys 0.14.0 writes and reads, and `handed_over` only while the finding waits: a
+     * finding that is handed over is stored exactly as 0.14.0 stored it.
+     *
      * @return array<string, mixed>
      */
     public function toArray(): array
     {
-        return [
+        $array = [
             'code' => $this->code,
             'hash' => $this->hash,
             'ledger_index' => $this->ledgerIndex,
@@ -119,11 +153,18 @@ final readonly class RefundFinding
             'transaction_type' => $this->transactionType,
             'recorded_at' => $this->recordedAt,
         ];
+
+        if (!$this->handedOver) {
+            $array['handed_over'] = false;
+        }
+
+        return $array;
     }
 
     /**
      * Reads what toArray() wrote, strictly: a finding that does not read is a damaged record,
-     * not a finding to skip.
+     * not a finding to skip. Without `handed_over` it is handed over; with it, the key is a
+     * boolean. Other keys are ignored.
      *
      * @param array<string, mixed> $data
      */
@@ -140,6 +181,11 @@ final readonly class RefundFinding
             || !is_int($data['ledger_index']) || !is_int($data['recorded_at'])
         ) {
             throw new InvalidArgumentException('A refund finding has a field of the wrong type.');
+        }
+
+        $handedOver = array_key_exists('handed_over', $data) ? $data['handed_over'] : true;
+        if (!is_bool($handedOver)) {
+            throw new InvalidArgumentException("A refund finding's 'handed_over' is not a boolean.");
         }
 
         $tag = $data['destination_tag'];
@@ -177,6 +223,7 @@ final readonly class RefundFinding
             result: $data['result'],
             transactionType: $data['transaction_type'],
             recordedAt: $data['recorded_at'],
+            handedOver: $handedOver,
         );
     }
 }

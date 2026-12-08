@@ -17,7 +17,9 @@ final readonly class ReconcileResult
     /**
      * @param string|null $error why the look is incomplete
      * @param list<Refund> $executed refunds this look found executed, as stored
-     * @param list<RefundChange> $findings the findings this look added
+     * @param list<RefundChange> $findings the findings this look hands over: those it added, in
+     *     that order, then those an earlier look added and did not get to hand over
+     *     (INVARIANTS.md, "Refund", "Handing findings over")
      * @param list<Refund> $unreachable watched refunds created in a ledger far beyond the node's
      *     newest one: another epoch of a test network that was reset. No payment for them can be
      *     found on this ledger; they are not looked for.

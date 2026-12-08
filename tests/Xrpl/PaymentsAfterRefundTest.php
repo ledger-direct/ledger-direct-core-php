@@ -326,7 +326,7 @@ final class PaymentsAfterRefundTest extends TestCase
 
         self::assertCount(2, $changes);
         self::assertEqualsCanonicalizing([self::hash('ONE'), self::hash('TWO')], array_column($this->stored($refund)->findings, 'hash'));
-        self::assertSame(2, $updates, 'one write each: the second starts from the refund the first stored');
+        self::assertSame(3, $updates, 'one write each, the second starting from the refund the first stored, and one that hands both over');
     }
 
     public function testARefundChangedInBetweenIsReadAgainAndGetsItsFinding(): void
