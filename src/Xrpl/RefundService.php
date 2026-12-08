@@ -14,6 +14,7 @@ use Hardcastle\LedgerDirect\Core\Port\RefundRepositoryInterface;
 use Hardcastle\LedgerDirect\Core\Port\XrplTransactionRepositoryInterface;
 use Hardcastle\LedgerDirect\Core\Refund\PaymentOverview;
 use Hardcastle\LedgerDirect\Core\Refund\ReceivedPayment;
+use Hardcastle\LedgerDirect\Core\Refund\ReconcileResult;
 use Hardcastle\LedgerDirect\Core\Refund\Refund;
 use Hardcastle\LedgerDirect\Core\Refund\RefundAmount;
 use Hardcastle\LedgerDirect\Core\Refund\RefundCancellation;
@@ -159,7 +160,9 @@ final class RefundService
      * Reads the database only: the adapter syncs the intent's receiving account first. The
      * caller reports every finding it gets back, as it does the reconciler's.
      *
-     * @return list<RefundChange> the findings added by this look
+     * @return list<RefundChange> the findings handed over by this look: those it added, then
+     *     those an earlier look on the order's refunds added and did not hand over
+     *     (INVARIANTS.md, "Refund", "Handing findings over")
      */
     public function lookForPaymentsAfter(PaymentIntent $intent, string $platformReference): array
     {
@@ -274,6 +277,9 @@ final class RefundService
      * for a second refund while nobody knows whether the first was paid.
      *
      * Whatever else the refund is by now — executed, already cancelled — comes back as it is.
+     *
+     * The findings of the look are handed over last, after the refund is stored: a repository
+     * that fails before that throws, and they come with the next look.
      */
     public function cancel(string $id): RefundCancellation
     {
@@ -282,8 +288,25 @@ final class RefundService
             return new RefundCancellation($refund);
         }
 
-        $reconciled = $this->reconciler->reconcile($refund->payingAccount, $refund->network);
+        $pass = $this->reconciler->pass($refund->payingAccount, $refund->network);
+        $refund = $this->withdraw($id, $pass->result);
+        $reconciled = $this->reconciler->handOver($pass);
 
+        // The hand-over may have stored the refund again, with its findings handed over.
+        foreach ($reconciled->findings as $change) {
+            if ($refund !== null && $change->after->id === $refund->id && $change->after->version > $refund->version) {
+                $refund = $change->after;
+            }
+        }
+
+        return new RefundCancellation($refund, $reconciled);
+    }
+
+    /**
+     * cancel() once the ledger is read: the refund as it is afterwards.
+     */
+    private function withdraw(string $id, ReconcileResult $reconciled): ?Refund
+    {
         $otherEpoch = false;
         foreach ($reconciled->unreachable as $unreachable) {
             $otherEpoch = $otherEpoch || $unreachable->id === $id;
@@ -292,24 +315,24 @@ final class RefundService
         for ($attempt = 1; $attempt <= self::MAX_ATTEMPTS; $attempt++) {
             $refund = $this->refunds->find($id);
             if ($refund === null || !$refund->isAwaitingExecution()) {
-                return new RefundCancellation($refund, $reconciled);
+                return $refund;
             }
 
             // A refund from before a test network was reset cannot be paid on this ledger; it
             // can go without the look that is impossible for it.
             if (!$reconciled->complete && !$otherEpoch) {
-                return new RefundCancellation($refund, $reconciled);
+                return $refund;
             }
 
             $cancelled = $refund->cancelled($this->now());
             if ($this->refunds->update($cancelled, $refund->version)) {
                 $this->logger->info('LedgerDirect: refund cancelled', ['refund' => $refund->id]);
 
-                return new RefundCancellation($cancelled, $reconciled);
+                return $cancelled;
             }
         }
 
-        return new RefundCancellation($this->refunds->find($id), $reconciled);
+        return $this->refunds->find($id);
     }
 
     /**

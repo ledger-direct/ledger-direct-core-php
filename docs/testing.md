@@ -85,7 +85,7 @@ the adapters. The manual cases are RF-01…RF-22 in
 | Settlement: tolerance for XRP, exact currency and issuer for tokens | core unit; plugin integration (short payment, wrong issuer, top-up) |
 | Payment status: six states, derivation order, payload keys | core unit; each plugin's status-endpoint test; the harness reads the payload in every case |
 | Refund: no tag without an attestation, the limit per payment, exact matching, findings | core unit; the repository contract test in every adapter; harness cases RF-01…RF-22 |
-| `settled`, `refund` or `redirect` stops polling | package contract test for `settled` and `redirect` (`refund` once payment-ui knows the state); harness cases PS-03, PS-04, PS-11 |
+| `settled`, `refund` or `redirect` stops polling | package contract test for `settled` and `redirect` (`refund` once payment-ui knows the state); harness cases PS-03, PS-04, PS-11; RF-17 and RF-22 for `refund`: the status answers it, with a `redirect` that sends an open page away |
 | Markup contract `data-ld-*` | package tests (documented attributes); plugin integration tests render the page; the harness reads the page through the contract only |
 | Payment request behind the QR code | core unit; plugin presenter tests; PW-04 by hand |
 | Throttled sync, one node request per receiving account | PS-08 in the harness, platform-specific observable per driver |

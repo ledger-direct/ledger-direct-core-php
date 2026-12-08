@@ -21,6 +21,9 @@ use Psr\Log\LoggerInterface;
  *
  * Reads the database only. What it sees is what the payment sync stored for the intent's
  * account and tag, so the adapter syncs that account before it asks.
+ *
+ * A finding is stored as not handed over yet; once the look has stored what it found, it hands
+ * over what waits on the order's refunds ({@see FindingHandOver}).
  */
 final class PaymentsAfterRefund
 {
@@ -33,11 +36,14 @@ final class PaymentsAfterRefund
      */
     private const DELIVERING_TYPES = ['Payment', 'Remit'];
 
+    private readonly FindingHandOver $findingHandOver;
+
     public function __construct(
         private readonly XrplTransactionRepositoryInterface $transactions,
         private readonly RefundRepositoryInterface $refunds,
         private readonly LoggerInterface $logger,
     ) {
+        $this->findingHandOver = new FindingHandOver($refunds, $logger);
     }
 
     /**
@@ -46,22 +52,49 @@ final class PaymentsAfterRefund
      * becomes a finding on the newest such refund that is not cancelled, once, while that refund
      * is followed up (open, or closed at or after $closedSince).
      *
-     * @return list<RefundChange> the findings this look added, each with the refund as stored
+     * Then every finding still waiting on a refund under the platform reference on the intent's
+     * network that is followed up is handed over, of any code: those this look added, and those
+     * an earlier look added and did not get to hand over. A failure while the findings are
+     * stored is thrown, and what was stored until then waits for the next look; handing over
+     * throws nothing.
+     *
+     * @return list<RefundChange> the findings handed over: those this look added, in the order it
+     *     added them, then those of an earlier look; `after` is the refund as stored once they
+     *     are handed over
      */
     public function lookFor(PaymentIntent $intent, string $platformReference, int $now, int $closedSince): array
     {
         /** @var array<string, Refund> $holding */
         $holding = [];
+        /** @var array<string, Refund> $followedUp the order's refunds a finding may wait on */
+        $followedUp = [];
         foreach ($this->refunds->findByPlatformReference($platformReference) as $refund) {
-            if ($refund->network === $intent->network && $refund->purpose === Refund::PURPOSE_ORDER_REFUND && !$refund->isCancelled()) {
+            if ($refund->network !== $intent->network) {
+                continue;
+            }
+
+            if (self::followedUp($refund, $closedSince)) {
+                $followedUp[$refund->id] = $refund;
+            }
+
+            if ($refund->purpose === Refund::PURPOSE_ORDER_REFUND && !$refund->isCancelled()) {
                 $holding[$refund->id] = $refund;
             }
         }
 
-        if ($holding === []) {
-            return [];
-        }
+        $changes = $holding === [] ? [] : $this->storeFindings($intent, $holding, $now, $closedSince);
 
+        return $this->findingHandOver->handOver($changes, $followedUp);
+    }
+
+    /**
+     * Stores a finding for every payment after a refund that does not have one yet.
+     *
+     * @param array<string, Refund> $holding oldest first
+     * @return list<RefundChange> what was stored, in that order
+     */
+    private function storeFindings(PaymentIntent $intent, array $holding, int $now, int $closedSince): array
+    {
         $changes = [];
         foreach ($this->transactions->findTransactions($intent->destinationAccount, $intent->destinationTag) as $transaction) {
             // The same account and tag exist on testnet and mainnet; test money is not the order's.
@@ -159,6 +192,7 @@ final class PaymentsAfterRefund
                 result: LedgerTransaction::RESULT_SUCCESS,
                 transactionType: $type,
                 recordedAt: $now,
+                handedOver: false,
             );
         } catch (InvalidArgumentException $exception) {
             $this->logger->warning('LedgerDirect: a payment after a refund could not be recorded, its stored row is unreadable', [

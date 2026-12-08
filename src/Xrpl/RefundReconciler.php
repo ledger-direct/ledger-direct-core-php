@@ -38,6 +38,10 @@ use Throwable;
  * Running the same pass twice changes nothing the second time: a transaction that executed a
  * refund is skipped, and a refund keeps one finding per transaction. The cursor kept in the
  * cache therefore only saves reading; without a cache every pass starts at the oldest refund.
+ *
+ * A finding is stored as not handed over yet. Once the pass has stored what it found, it hands
+ * over what waits on the refunds it looked at ({@see FindingHandOver}): what a pass that failed
+ * on the way stored comes with the next one.
  */
 final class RefundReconciler implements LedgerSyncInterface
 {
@@ -83,6 +87,8 @@ final class RefundReconciler implements LedgerSyncInterface
 
     private readonly RefundMatcher $matcher;
 
+    private readonly FindingHandOver $findingHandOver;
+
     /**
      * @param CacheInterface|null $cache remembers per account how far the ledger has been read
      *     and when; saves reading, decides nothing
@@ -98,15 +104,19 @@ final class RefundReconciler implements LedgerSyncInterface
     ) {
         $this->clock = $clock ?? new SystemClock();
         $this->matcher = new RefundMatcher();
+        $this->findingHandOver = new FindingHandOver($refunds, $logger);
     }
 
     /**
      * For SyncThrottle::syncIfDue(). A caller that wants to know what the pass found — to book
      * an execution, to tell the merchant about a finding — calls reconcile() itself.
+     *
+     * Hands no finding over, since nobody would get it: what this pass finds comes with the next
+     * look on the refund (INVARIANTS.md, "Refund", "Handing findings over").
      */
     public function sync(string $account, string $network): void
     {
-        $this->reconcile($account, $network);
+        $this->pass($account, $network);
     }
 
     /**
@@ -114,12 +124,16 @@ final class RefundReconciler implements LedgerSyncInterface
      * every call, those with refunds in their grace period only once per GRACE_INTERVAL_SECONDS.
      * What a scheduled task calls.
      *
+     * Every account is read before the findings of any are handed over: a failure on a later
+     * account would otherwise take the earlier accounts' findings with it, already handed over.
+     * After such a failure they wait for the next call.
+     *
      * @return list<ReconcileResult> one per account that was read
      */
     public function reconcileWatched(string $network, int $maxPages = self::DEFAULT_MAX_PAGES): array
     {
         $now = $this->now();
-        $results = [];
+        $passes = [];
 
         foreach ($this->refunds->watchedAccounts($network, $now - self::GRACE_SECONDS) as $account) {
             $open = false;
@@ -132,30 +146,104 @@ final class RefundReconciler implements LedgerSyncInterface
                 continue;
             }
 
-            $results[] = $this->reconcile($account, $network, $maxPages);
+            $passes[] = $this->pass($account, $network, $maxPages);
         }
 
-        return $results;
+        return array_map(fn (ReconcilePass $pass): ReconcileResult => $this->handOver($pass), $passes);
     }
 
     /**
-     * One pass over one paying account, now.
+     * One pass over one paying account, now: pass(), then handOver().
+     *
+     * A repository that fails while the pass stores what it found throws, and what was stored
+     * until then is handed over by the next pass; the hand-over itself throws nothing.
      *
      * @param int $maxPages pages of 200 transactions to read at most; a small number for a call
      *     a person waits for, the default for a scheduled task
      */
     public function reconcile(string $account, string $network, int $maxPages = self::DEFAULT_MAX_PAGES): ReconcileResult
     {
+        return $this->handOver($this->pass($account, $network, $maxPages));
+    }
+
+    /**
+     * The pass of reconcile() up to the hand-over: reads the ledger and stores what it found;
+     * its findings wait. Only for a caller that stores something of its own before the result
+     * reaches the platform, and calls handOver() as its last step.
+     *
+     * @internal used by RefundService::cancel()
+     */
+    public function pass(string $account, string $network, int $maxPages = self::DEFAULT_MAX_PAGES): ReconcilePass
+    {
         $now = $this->now();
         $closedSince = $now - self::GRACE_SECONDS;
         $watched = $this->refunds->findWatched($network, $account, $closedSince);
 
-        if ($watched === []) {
-            return new ReconcileResult($account, $network, true);
+        /** @var array<string, Refund> $byId */
+        $byId = [];
+        foreach ($watched as $refund) {
+            $byId[$refund->id] = $refund;
+        }
+
+        $stored = [];
+        $result = $watched === []
+            ? new ReconcileResult($account, $network, true)
+            : $this->read($account, $network, $maxPages, $now, $closedSince, $watched, $stored);
+
+        return new ReconcilePass($result, $stored, $byId);
+    }
+
+    /**
+     * The last step of reconcile(): hands over the findings waiting on the refunds the pass
+     * looked at, and says what the pass found. Throws nothing.
+     *
+     * @internal used by RefundService::cancel(), after pass()
+     */
+    public function handOver(ReconcilePass $pass): ReconcileResult
+    {
+        $findings = $this->findingHandOver->handOver($pass->stored, $pass->watched);
+
+        // The newest version this pass knows of each refund: a later transaction of the same
+        // pass may have added a finding to a refund an earlier one executed, and the hand-over
+        // stored them again.
+        /** @var array<string, Refund> $newest */
+        $newest = [];
+        foreach ([...$pass->stored, ...$findings] as $change) {
+            $known = $newest[$change->after->id] ?? null;
+            if ($known === null || $change->after->version > $known->version) {
+                $newest[$change->after->id] = $change->after;
+            }
         }
 
         $executed = [];
-        $findings = [];
+        foreach ($pass->stored as $change) {
+            if ($change->isExecution()) {
+                $executed[] = $this->asStored($newest[$change->after->id] ?? $change->after);
+            }
+        }
+
+        $result = $pass->result;
+
+        return new ReconcileResult(
+            $result->account,
+            $result->network,
+            $result->complete,
+            $result->error,
+            $executed,
+            $findings,
+            $result->unreachable,
+        );
+    }
+
+    /**
+     * Reads the ledger and stores what follows.
+     *
+     * @param non-empty-list<Refund> $watched
+     * @param list<RefundChange> $stored receives what was stored, executions and findings, in
+     *     that order; also when the pass ends early
+     */
+    private function read(string $account, string $network, int $maxPages, int $now, int $closedSince, array $watched, array &$stored): ReconcileResult
+    {
         $unreachable = [];
 
         try {
@@ -226,19 +314,11 @@ final class RefundReconciler implements LedgerSyncInterface
                                 $network,
                                 false,
                                 "Transaction {$transaction->hash} could not be held against its refunds: they kept changing.",
-                                $this->asStored($executed),
-                                $findings,
-                                $unreachable,
+                                unreachable: $unreachable,
                             );
                         }
 
-                        foreach ($changes as $change) {
-                            if ($change->isExecution()) {
-                                $executed[] = $change->after;
-                            } else {
-                                $findings[] = $change;
-                            }
-                        }
+                        array_push($stored, ...$changes);
                     }
 
                     $marker = $page['marker'];
@@ -264,15 +344,7 @@ final class RefundReconciler implements LedgerSyncInterface
 
             $this->remember($account, $network, self::reached($after, $validated, $read, $marker !== null, $covered, $highest), $now);
 
-            return new ReconcileResult(
-                $account,
-                $network,
-                $gap === null,
-                $gap,
-                $this->asStored($executed),
-                $findings,
-                $unreachable,
-            );
+            return new ReconcileResult($account, $network, $gap === null, $gap, unreachable: $unreachable);
         } catch (XrplRpcException $exception) {
             $this->logger->warning('LedgerDirect: refund reconcile could not read the ledger to the end', [
                 'chain' => $this->chain,
@@ -282,25 +354,31 @@ final class RefundReconciler implements LedgerSyncInterface
             ]);
 
             // What was found before the failure is stored and reported; nothing follows from the rest.
-            return new ReconcileResult($account, $network, false, $exception->getMessage(), $this->asStored($executed), $findings, $unreachable);
+            return new ReconcileResult($account, $network, false, $exception->getMessage(), unreachable: $unreachable);
         }
     }
 
     /**
-     * The refunds as they are stored at the end of the pass: a later transaction of the same
-     * pass may have added a finding to a refund an earlier one executed.
-     *
-     * @param list<Refund> $refunds
-     * @return list<Refund>
+     * An executed refund as it is stored at the end of the pass; as the pass last stored it
+     * when it cannot be read again: the result must reach the platform, its findings are handed
+     * over already. Throws nothing, not even when the logger does.
      */
-    private function asStored(array $refunds): array
+    private function asStored(Refund $refund): Refund
     {
-        $stored = [];
-        foreach ($refunds as $refund) {
-            $stored[] = $this->refunds->find($refund->id) ?? $refund;
-        }
+        try {
+            return $this->refunds->find($refund->id) ?? $refund;
+        } catch (Throwable $exception) {
+            try {
+                $this->logger->warning('LedgerDirect: an executed refund could not be read again after the pass', [
+                    'refund' => $refund->id,
+                    'exception' => $exception->getMessage(),
+                ]);
+            } catch (Throwable) {
+                // The result counts for more than the line.
+            }
 
-        return $stored;
+            return $refund;
+        }
     }
 
     /**

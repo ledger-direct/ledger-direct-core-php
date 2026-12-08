@@ -1109,6 +1109,50 @@ final class RefundServiceTest extends TestCase
         self::assertSame(0, $this->node->count('account_tx') - 1, 'only the preview read the account, the look before cancelling had nothing to read');
     }
 
+    /**
+     * The look before cancelling found an attempt that failed: it is handed over with the
+     * cancellation, and the refund comes back as it is stored after that.
+     */
+    public function testCancellingHandsOverWhatItsLookFoundAndReturnsTheRefundAsStored(): void
+    {
+        $this->paid('A', '100000000');
+        $service = $this->service();
+        $refund = $service->create($this->request(amount: '40', ownWalletConfirmed: true));
+        $this->attemptedAfter($refund);
+
+        $cancellation = $service->cancel($refund->id);
+
+        self::assertTrue($cancellation->isCancelled());
+        self::assertSame([self::hash('attempt')], array_map(static fn ($change): ?string => $change->finding?->hash, $cancellation->reconciled->findings ?? []));
+        self::assertEquals($service->find($refund->id), $cancellation->refund);
+        self::assertSame([], $cancellation->refund?->pendingFindings());
+    }
+
+    /**
+     * The look before cancelling stored a finding, and storing the cancellation failed: nothing
+     * was handed over, and the next look hands the finding over.
+     */
+    public function testACancellationThatCannotBeStoredLeavesTheFindingsOfItsLookForTheNextLook(): void
+    {
+        $this->paid('A', '100000000');
+        $refund = $this->service()->create($this->request(amount: '40', ownWalletConfirmed: true));
+        $this->attemptedAfter($refund);
+        $failing = new FailingRefundRepository($this->refunds, static fn (Refund $refund): bool => $refund->isCancelled());
+
+        try {
+            $this->service(repository: $failing)->cancel($refund->id);
+            self::fail('Storing the cancellation was expected to fail.');
+        } catch (\RuntimeException) {
+            self::assertSame([self::hash('attempt')], array_column($this->refunds->find($refund->id)?->pendingFindings() ?? [], 'hash'));
+        }
+
+        $cancellation = $this->service()->cancel($refund->id);
+
+        self::assertTrue($cancellation->isCancelled());
+        self::assertSame([self::hash('attempt')], array_map(static fn ($change): ?string => $change->finding?->hash, $cancellation->reconciled->findings ?? []));
+        self::assertSame([], $this->refunds->find($refund->id)?->pendingFindings());
+    }
+
     /* ---------- naming the transaction that paid ---------- */
 
     /**
@@ -1580,6 +1624,16 @@ final class RefundServiceTest extends TestCase
             meta: $result['meta'],
             tx: $result,
         )]);
+    }
+
+    /** The paying account tried to pay the refund without its tag, and the ledger refused. */
+    private function attemptedAfter(Refund $refund): void
+    {
+        $this->node
+            ->answer('server_state', self::serverState(self::VALIDATED_LEDGER + 2))
+            ->answer('account_tx ' . self::MERCHANT, ['status' => 'success', 'ledger_index_max' => self::VALIDATED_LEDGER + 2, 'transactions' => [
+                self::outgoing('attempt', $refund->destination->account, '40000000', ledgerIndex: self::VALIDATED_LEDGER + 1, result: 'tecDST_TAG_NEEDED'),
+            ]]);
     }
 
     private function paidRlusd(string $name, string $value): void
