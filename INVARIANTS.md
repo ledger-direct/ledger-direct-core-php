@@ -112,8 +112,9 @@ the intent:
   no list. The full list is on the `Fulfillment` and always recoverable via `findTransactions()`.
 - No time filter: the intent has no creation timestamp, and the tag's uniqueness (random counter
   start since 0.4) is the guarantee that everything on it belongs to this order.
-- Unchanged: a candidate that delivered nothing measurable (not a Payment) and an unreadable
-  delivered amount (the ledger's `"unavailable"`) are skipped and logged — never a reason to abort.
+- Unchanged: a candidate whose row names no delivered amount (neither `delivered_amount` nor
+  `DeliveredAmount`; whatever its type, which the sync does not read) and an unreadable delivered
+  amount (the ledger's `"unavailable"`) are skipped and logged — never a reason to abort.
   The same holds for every other shape of an unreadable amount: drops that are no integer or too
   many for a float, a token amount without an issuer, a value that is no number; before, some of
   them aborted the lookup. The deprecated `findTransactionFor()` still throws on what the decoder
