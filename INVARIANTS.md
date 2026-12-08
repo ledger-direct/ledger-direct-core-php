@@ -629,14 +629,17 @@ to hand each one over, once. A look stores its findings one refund at a time, an
 that fails in between, or a process that ends, must not lose those stored before it.
 
 - A finding is stored **not handed over yet**: it carries `"handed_over": false` in the `findings`
-  column. When a look has stored all it found, it marks the findings waiting on the refunds it
+  column, and the administration's answer (`Refund::toArray()`) shows the same key while the
+  finding waits. When a look has stored all it found, it marks the findings waiting on the refunds it
   looked at as handed over, one write per refund with the version check, and returns exactly those
   its own write marked. Without the key a finding is handed over: every finding written by 0.14.0
   or earlier is, and one that is handed over is stored exactly as 0.14.0 stored it.
 - **Every finding a look stores is handed over by that look, or by a later look on the same
   refund while the refund is followed up** (open, or closed within
   `RefundReconciler::GRACE_SECONDS`). After that it stays on the record, where the administration
-  shows it, and no look returns it.
+  shows it, and no look returns it. The later look may be an hour away: `reconcileWatched()` reads
+  an account whose refunds are all closed once an hour (LD-0054), so a finding left waiting in the
+  last hour of a refund's seven days can stay on the record only.
 - **At most once.** A finding another look marked in between is that look's to return. A finding
   is marked before the look returns it; a platform that fails to report what it got loses it, and
   so does a process that ends between the mark and the return.
@@ -650,8 +653,7 @@ that fails in between, or a process that ends, must not lose those stored before
   over throws nothing: a refund whose mark cannot be written keeps its findings waiting, the
   failure is logged, and the other refunds are handed over.
 - Nothing is handed over that could not reach the platform. `RefundReconciler::sync()` returns
-  nothing, so it hands nothing over: what it stores comes with the next `reconcile()` or
-  `reconcileWatched()`. `reconcileWatched()` reads every account before it hands anything over, and
+  nothing, so it hands nothing over: what it stores comes with the next look on the refund. `reconcileWatched()` reads every account before it hands anything over, and
   `RefundService::cancel()` stores the cancellation first: a failure in a later step does not take
   findings with it that were handed over already.
 - What a look returns (`RefundChange`): the findings it stored, in the order it stored them, then

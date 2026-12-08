@@ -112,7 +112,7 @@ final class RefundReconciler implements LedgerSyncInterface
      * an execution, to tell the merchant about a finding — calls reconcile() itself.
      *
      * Hands no finding over, since nobody would get it: what this pass finds comes with the next
-     * reconcile() or reconcileWatched() that reads the account.
+     * look on the refund (INVARIANTS.md, "Refund", "Handing findings over").
      */
     public function sync(string $account, string $network): void
     {
@@ -196,6 +196,8 @@ final class RefundReconciler implements LedgerSyncInterface
     /**
      * The last step of reconcile(): hands over the findings waiting on the refunds the pass
      * looked at, and says what the pass found. Throws nothing.
+     *
+     * @internal used by RefundService::cancel(), after pass()
      */
     public function handOver(ReconcilePass $pass): ReconcileResult
     {
