@@ -585,7 +585,10 @@ final class FindingHandOverTest extends TestCase
      */
     private static function rows0140(): array
     {
-        return json_decode((string) file_get_contents(__DIR__ . '/../Refund/fixtures/rows-0.14.0.json'), true, flags: JSON_THROW_ON_ERROR);
+        /** @var list<array<string, mixed>> $rows */
+        $rows = json_decode((string) file_get_contents(__DIR__ . '/../Refund/fixtures/rows-0.14.0.json'), true, flags: JSON_THROW_ON_ERROR);
+
+        return $rows;
     }
 
     private static function intent(): PaymentIntent

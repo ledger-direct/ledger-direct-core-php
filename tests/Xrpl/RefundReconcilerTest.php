@@ -102,7 +102,7 @@ final class RefundReconcilerTest extends TestCase
         self::assertSame('1', $stored?->findings[2]->delivered?->value, 'what arrived, not the 5 its Amount field says');
         self::assertCount(3, $result->findings);
         self::assertSame(
-            array_column($stored?->findings ?? [], 'hash'),
+            array_column($stored->findings, 'hash'),
             array_map(static fn (RefundChange $change): ?string => $change->finding?->hash, $result->findings),
             'handed over as they were stored, in that order',
         );

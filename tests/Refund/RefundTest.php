@@ -565,8 +565,8 @@ final class RefundTest extends TestCase
 
         self::assertEquals($refund, $read);
         self::assertSame([self::hash('other')], array_column($read->pendingFindings(), 'hash'));
+        /** @var list<array<string, mixed>> $stored */
         $stored = json_decode((string) $row['findings'], true);
-        self::assertIsArray($stored);
         self::assertArrayNotHasKey('handed_over', $stored[0]);
         self::assertFalse($stored[1]['handed_over']);
         self::assertSame(array_keys(self::finding()->toArray()), array_keys(array_diff_key($stored[1], ['handed_over' => true])), 'the ten keys of 0.14.0 besides');
@@ -594,8 +594,8 @@ final class RefundTest extends TestCase
      */
     public function testARowOf0140ReadsWithItsFindingsHandedOver(): void
     {
+        /** @var list<array<string, string|null>> $rows */
         $rows = json_decode((string) file_get_contents(__DIR__ . '/fixtures/rows-0.14.0.json'), true, flags: JSON_THROW_ON_ERROR);
-        self::assertIsArray($rows);
         self::assertCount(2, $rows);
 
         foreach ($rows as $row) {
